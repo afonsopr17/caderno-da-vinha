@@ -1,0 +1,902 @@
+(() => {
+"use strict";
+/* ---------- utilidades ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const MESES = ["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
+const MES3 = ["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"];
+const pad = n => String(n).padStart(2, "0");
+const isoOf = d => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+const todayISO = () => { const n = new Date(); return `${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())}`; };
+const dayNum = s => { const [y, m, d] = s.split("-").map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
+const fromDay = n => isoOf(new Date(n * 864e5));
+const addDays = (s, n) => fromDay(dayNum(s) + n);
+const fmtDate = s => { const [y, m, d] = s.split("-").map(Number); return `${d} ${MES3[m - 1]} ${y}`; };
+const fmtShort = s => { const [y, m, d] = s.split("-").map(Number); return `${d} ${MES3[m - 1]}`; };
+const nf = new Intl.NumberFormat("pt-PT", { maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat("pt-PT", { maximumFractionDigits: 1 });
+const kg = v => v >= 10000 ? `${nf1.format(v / 1000)} t` : `${nf.format(v)} kg`;
+const ago = n => n === 0 ? "hoje" : n === 1 ? "ontem" : n < 0 ? `daqui a ${-n} dias` : n < 60 ? `há ${n} dias` : n < 730 ? `há ${Math.round(n / 30.4)} meses` : `há ${Math.round(n / 365)} anos`;
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+/* geo: "lng,lat lng,lat …" */
+const parseGeo = g => typeof g === "string" && g.trim() ? g.trim().split(/\s+/).map(p => p.split(",").map(Number)).filter(p => p.length >= 2 && isFinite(p[0]) && isFinite(p[1])) : [];
+const geoStr = pts => pts.map(p => `${+p[0].toFixed(6)},${+p[1].toFixed(6)}`).join(" ");
+function areaHa(pts) {
+  if (pts.length < 3) return 0; const lat0 = pts[0][1] * Math.PI / 180;
+  const P = pts.map(([x, y]) => [x * 111320 * Math.cos(lat0), y * 110540]); let a = 0;
+  for (let i = 0; i < P.length; i++) { const [x1, y1] = P[i], [x2, y2] = P[(i + 1) % P.length]; a += x1 * y2 - x2 * y1; }
+  return Math.abs(a) / 2 / 10000;
+}
+function inPoly([x, y], pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside; }
+  return inside;
+}
+function distM([x, y], pts) { // distância aproximada ao contorno, em metros
+  const k = Math.cos(y * Math.PI / 180) * 111320, ky = 110540; let best = Infinity;
+  for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; const ax = (a[0] - x) * k, ay = (a[1] - y) * ky, bx = (b[0] - x) * k, by = (b[1] - y) * ky; const dx = bx - ax, dy = by - ay; const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1))); best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy)); }
+  return best;
+}
+const byNome = (a, b) => a.nome.localeCompare(b.nome, "pt", { numeric: true });
+const castaTxt = t => t.casta || "Casta por definir";
+const TIPOS = { tinto: "Tinto", branco: "Branco", rose: "Rosé" };
+const TIPO_C = { tinto: "var(--t-tinto)", branco: "var(--t-branco)", rose: "var(--t-rose)" };
+const ACAO_C = { colheita: "var(--a-colheita)", poda: "var(--a-poda)", sulfato: "var(--a-sulfato)", inseticida: "var(--a-inseticida)" };
+const acaoCor = a => ACAO_C[a.id] || "var(--a-outro)";
+const lsGet = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+const DEFAULT_CONFIG = {
+  acoes: [
+    { id: "colheita", nome: "Colheita", intervalo: 0, peso: true },
+    { id: "poda", nome: "Poda", intervalo: 365 },
+    { id: "sulfato", nome: "Sulfato", intervalo: 10 },
+    { id: "inseticida", nome: "Inseticida", intervalo: 21 },
+  ],
+  avisoDias: 7,
+};
+
+/* ---------- estado ---------- */
+const S = {
+  backend: null,           // "db" | "local"
+  ready: false,
+  talhoes: [], registos: [], config: DEFAULT_CONFIG,
+  view: "hoje",
+  hist: { acao: "", talhao: "" },
+  res: { modo: "ano", ancora: todayISO() },
+  readOnly: false,
+  talhoesModo: lsGet("cv.tmodo") || "mapa",
+  mapaCor: "tipo",
+  gps: null,            // {lng, lat, acc} | {erro}
+  auth: null, user: null, papel: null, membros: [], authErro: "", pendentes: false,
+};
+const cached = lsGet("cv.cache");
+if (cached) { S.talhoes = cached.talhoes || []; S.registos = cached.registos || []; S.config = cached.config || DEFAULT_CONFIG; }
+const savedView = lsGet("cv.view"); if (savedView) S.view = savedView;
+
+/* ---------- dados de exemplo (só no ecrã, nunca guardados) ---------- */
+function demoData() {
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const t = todayISO(), Y = +t.slice(0, 4);
+  const talhoes = [
+    { id: "d1", nome: "Talhão da Eira", casta: "Touriga Nacional", tipo: "tinto", area: 1.2 },
+    { id: "d2", nome: "Encosta Norte", casta: "Tinta Roriz", tipo: "tinto", area: 0.8 },
+    { id: "d3", nome: "Socalco Velho", casta: "Alvarinho", tipo: "branco", area: 0.6 },
+    { id: "d4", nome: "Vale do Poço", casta: "Loureiro", tipo: "branco", area: 0.9 },
+    { id: "d5", nome: "Leira Nova", casta: "Baga", tipo: "rose", area: 0.5 },
+  ];
+  const base = { d1: 7800, d2: 6100, d3: 5200, d4: 8900, d5: 4300 };
+  const regs = []; const add = (talhaoId, acao, data, extra = {}) => regs.push({ id: "r" + regs.length, talhaoId, acao, data, ...extra });
+  const lastHarvestYear = dayNum(t) >= dayNum(`${Y}-09-25`) ? Y : Y - 1;
+  for (let y = lastHarvestYear - 3; y <= lastHarvestYear; y++) {
+    talhoes.forEach((p, i) => {
+      const trend = 1 + (y - lastHarvestYear + 3) * 0.04;
+      const total = base[p.id] * trend * (0.85 + rnd() * 0.3) * p.area / p.area;
+      const d1 = `${y}-09-${pad(8 + i * 3)}`;
+      add(p.id, "colheita", d1, { pesoKg: Math.round(total * 0.6), proxDias: 0 });
+      add(p.id, "colheita", addDays(d1, 2), { pesoKg: Math.round(total * 0.4), proxDias: 0 });
+    });
+  }
+  talhoes.forEach((p, i) => {
+    add(p.id, "poda", addDays(t, -330 - i * 9), { proxDias: 365 });
+    add(p.id, "sulfato", addDays(t, -2 - i * 2), { proxDias: 10, produto: "Calda bordalesa" });
+    add(p.id, "inseticida", addDays(t, -8 - i * 4), { proxDias: 21 });
+  });
+  return { talhoes, registos: regs };
+}
+const isDemo = () => S.ready && S.talhoes.length === 0 && canAdmin();
+const D = () => isDemo() ? DEMO : { talhoes: S.talhoes, registos: S.registos };
+let DEMO = demoData();
+
+/* ---------- armazenamento ---------- */
+// Com firebase-config.js preenchido, os dados ficam no Firebase (partilhados e com login).
+// Sem configuração, a app funciona em modo de demonstração, com os dados só neste aparelho.
+const FB_VER = "10.12.2";
+let fb = null;
+const canAdmin = () => S.backend !== "fb" || S.papel === "admin";
+function persistLocal() { if (S.backend !== "fb") lsSet("cv.cache", { talhoes: S.talhoes, registos: S.registos, config: S.config }); }
+
+function write(op, col, id, data) {
+  const arr = col === "talhoes" ? S.talhoes : col === "registos" ? S.registos : col === "membros" ? S.membros : null;
+  if (arr) {
+    const i = arr.findIndex(x => x.id === id);
+    if (op === "set") { const doc = { ...data, id }; i >= 0 ? (arr[i] = doc) : arr.push(doc); }
+    else if (i >= 0) arr.splice(i, 1);
+  } else if (col === "config") S.config = data;
+  persistLocal(); render();
+  if (S.backend !== "fb") return;
+  // sem rede, o Firebase guarda no aparelho e envia quando houver ligação
+  const ref = fb.fs.doc(fb.db, col, id);
+  (op === "set" ? fb.fs.setDoc(ref, clean(data)) : fb.fs.deleteDoc(ref)).catch(e => {
+    toast(e && e.code === "permission-denied" ? "Não tem permissão para alterar isto." : "Não foi possível guardar. Tente de novo.");
+  });
+}
+function clean(o) { const r = {}; for (const [k, v] of Object.entries(o)) if (k !== "id" && v !== undefined && v !== "" && !(typeof v === "number" && isNaN(v))) r[k] = v; return r; }
+function setSync() {
+  const el = $("#sync");
+  el.textContent = !S.backend ? "a carregar…" : S.backend === "local" ? "modo de demonstração" : !navigator.onLine ? "sem rede · guardado no aparelho" : S.pendentes ? "a enviar…" : "";
+}
+window.addEventListener("online", setSync); window.addEventListener("offline", setSync);
+
+function startLocal() {
+  S.backend = "local"; S.ready = true; S.auth = "ok";
+  const loc = lsGet("cv.cache"); if (loc) { S.talhoes = loc.talhoes || []; S.registos = loc.registos || []; S.config = loc.config || DEFAULT_CONFIG; }
+  setSync(); render();
+}
+async function boot() {
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  const cfg = window.FIREBASE_CONFIG;
+  if (!cfg || !cfg.apiKey) { startLocal(); return; }
+  S.backend = "fb"; S.auth = "a carregar"; render();
+  try {
+    const base = `https://www.gstatic.com/firebasejs/${FB_VER}/`;
+    const [app, au, fs] = await Promise.all([import(base + "firebase-app.js"), import(base + "firebase-auth.js"), import(base + "firebase-firestore.js")]);
+    const a = app.initializeApp(cfg);
+    let db; try { db = fs.initializeFirestore(a, { localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() }) }); } catch { db = fs.getFirestore(a); }
+    const auth = au.getAuth(a); auth.languageCode = "pt";
+    fb = { db, auth, au, fs };
+    au.getRedirectResult(auth).catch(e => { S.authErro = authMsg(e); render(); });
+    au.onAuthStateChanged(auth, onUser);
+  } catch {
+    S.auth = "erro"; S.authErro = "Não foi possível ligar ao servidor. Verifique a ligação à internet e volte a abrir a app."; render();
+  }
+  setSync();
+}
+let userUnsub = null, dataUnsubs = null;
+function stopData() { (dataUnsubs || []).forEach(f => f()); dataUnsubs = null; S.ready = false; }
+function onUser(u) {
+  userUnsub && userUnsub(); userUnsub = null; stopData();
+  S.user = u; S.papel = null;
+  if (!u) { S.auth = "login"; render(); return; }
+  if (!u.emailVerified) { S.auth = "verificar"; render(); return; }
+  const email = u.email.toLowerCase();
+  const dono = (window.DONOS || []).map(x => String(x).toLowerCase()).includes(email);
+  const { fs, db } = fb;
+  userUnsub = fs.onSnapshot(fs.doc(db, "membros", email), snap => {
+    S.papel = dono ? "admin" : snap.exists() ? (snap.data().papel || "membro") : null;
+    if (!S.papel) { S.auth = "sem-acesso"; stopData(); } else { S.auth = "ok"; startData(); }
+    render();
+  }, () => { S.papel = dono ? "admin" : null; S.auth = S.papel ? "ok" : "sem-acesso"; if (S.papel) startData(); render(); });
+}
+function startData() {
+  if (dataUnsubs) return; dataUnsubs = [];
+  const { fs, db } = fb; const loaded = {};
+  const done = k => { loaded[k] = 1; if (loaded.t && loaded.r && loaded.c && !S.ready) S.ready = true; };
+  const err = () => toast("Não foi possível ler os dados. Confirme que tem acesso.");
+  const docs = s => s.docs.map(d => ({ ...d.data(), id: d.id }));
+  dataUnsubs.push(fs.onSnapshot(fs.collection(db, "talhoes"), s => { S.talhoes = docs(s); done("t"); render(); }, err));
+  dataUnsubs.push(fs.onSnapshot(fs.collection(db, "registos"), { includeMetadataChanges: true }, s => { S.registos = docs(s); S.pendentes = s.metadata.hasPendingWrites; setSync(); done("r"); render(); }, err));
+  dataUnsubs.push(fs.onSnapshot(fs.doc(db, "config", "geral"), s => { S.config = s.exists() ? { ...DEFAULT_CONFIG, ...s.data() } : DEFAULT_CONFIG; done("c"); render(); }, err));
+  if (S.papel === "admin") dataUnsubs.push(fs.onSnapshot(fs.collection(db, "membros"), s => { S.membros = docs(s); render(); }, () => {}));
+}
+
+/* ---------- entrar ---------- */
+function authMsg(e) {
+  const c = (e && e.code) || "";
+  return c.includes("invalid-credential") || c.includes("wrong-password") || c.includes("user-not-found") ? "Email ou palavra-passe errados."
+    : c.includes("email-already-in-use") ? "Já existe uma conta com este email. Use “Entrar”."
+    : c.includes("weak-password") ? "A palavra-passe precisa de pelo menos 6 caracteres."
+    : c.includes("invalid-email") ? "Esse email não parece válido."
+    : c.includes("network") ? "Sem ligação à internet."
+    : c.includes("popup-closed") || c.includes("cancelled-popup") ? ""
+    : c.includes("too-many-requests") ? "Demasiadas tentativas. Espere um pouco."
+    : "Não foi possível entrar. Tente de novo.";
+}
+function vAuth() {
+  const err = S.authErro ? `<p class="err">${esc(S.authErro)}</p>` : "";
+  const logo = `<div class="row" style="justify-content:center"><svg width="64" height="64" viewBox="0 0 34 34" aria-hidden="true"><use href="#logo"/></svg></div>`;
+  if (S.auth === "a carregar") return `<section class="view auth"><div class="card empty">A abrir o caderno…</div></section>`;
+  if (S.auth === "erro") return `<section class="view auth"><div class="card stack">${logo}${err}<button class="btn" data-act="recarregar">Tentar de novo</button></div></section>`;
+  if (S.auth === "verificar") return `<section class="view auth"><div class="card stack">${logo}<h2>Confirme o seu email</h2>
+    <p style="margin:0">Enviámos uma mensagem para <b>${esc(S.user.email)}</b>. Abra o link que lá está e depois volte aqui.</p>${err}
+    <button class="btn primary" data-act="ja-confirmei">Já confirmei</button><div class="row"><button class="btn small ghost" data-act="reenviar">Reenviar email</button><button class="btn small ghost" data-act="sair">Sair</button></div></div></section>`;
+  if (S.auth === "sem-acesso") return `<section class="view auth"><div class="card stack">${logo}<h2>Ainda sem acesso</h2>
+    <p style="margin:0">A conta <b>${esc(S.user.email)}</b> ainda não foi autorizada. Peça ao responsável da quinta para a adicionar em Definições → Pessoas com acesso.</p>
+    <button class="btn small ghost" data-act="sair" style="justify-self:start">Entrar com outra conta</button></div></section>`;
+  return `<section class="view auth"><div class="card stack">${logo}<div style="text-align:center"><h2>Caderno da Vinha</h2><p class="lede">Quinta da Portelada</p></div>
+    <button class="btn" data-act="google"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Entrar com Google</button>
+    <div class="note" style="text-align:center">ou com email</div>
+    <div class="field"><label for="a-email">Email</label><input type="email" id="a-email" autocomplete="email" inputmode="email"></div>
+    <div class="field"><label for="a-pass">Palavra-passe</label><input type="password" id="a-pass" autocomplete="current-password"></div>
+    ${err}
+    <div class="row"><button class="btn primary" data-act="entrar" style="flex:1">Entrar</button><button class="btn" data-act="criar-conta" style="flex:1">Criar conta</button></div>
+    <button class="btn small ghost" data-act="esqueci" style="justify-self:center">Esqueci-me da palavra-passe</button></div></section>`;
+}
+async function authAction(act) {
+  const { au, auth } = fb; S.authErro = "";
+  const email = ($("#a-email") || {}).value?.trim(), pass = ($("#a-pass") || {}).value;
+  try {
+    if (act === "google") {
+      const prov = new au.GoogleAuthProvider();
+      const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+      if (standalone) await au.signInWithRedirect(auth, prov);
+      else { try { await au.signInWithPopup(auth, prov); } catch (e) { if (String(e.code).includes("popup-blocked")) await au.signInWithRedirect(auth, prov); else throw e; } }
+    } else if (act === "entrar" || act === "criar-conta" || act === "esqueci") {
+      if (!email) { S.authErro = "Escreva o seu email."; render(); return; }
+      if (act === "esqueci") { await au.sendPasswordResetEmail(auth, email); toast("Enviámos um email para repor a palavra-passe."); return; }
+      if (!pass) { S.authErro = "Escreva a palavra-passe."; render(); return; }
+      if (act === "entrar") await au.signInWithEmailAndPassword(auth, email, pass);
+      else { const c = await au.createUserWithEmailAndPassword(auth, email, pass); await au.sendEmailVerification(c.user); }
+    } else if (act === "ja-confirmei") { await auth.currentUser.reload(); await auth.currentUser.getIdToken(true); onUser(auth.currentUser); if (!auth.currentUser.emailVerified) toast("O email ainda não aparece como confirmado."); }
+    else if (act === "reenviar") { await au.sendEmailVerification(auth.currentUser); toast("Email reenviado."); }
+    else if (act === "sair") { await au.signOut(auth); }
+  } catch (e) { S.authErro = authMsg(e); render(); }
+}
+
+/* ---------- lógica de prazos ---------- */
+const acoes = () => S.config.acoes || DEFAULT_CONFIG.acoes;
+const acaoById = id => acoes().find(a => a.id === id) || { id, nome: id };
+const talhaoById = id => D().talhoes.find(t => t.id === id);
+function defaultIntervalo(talhao, acao) {
+  const o = talhao && talhao.prazos && talhao.prazos[acao.id];
+  return (o !== undefined && o !== null && o !== "") ? +o : (+acao.intervalo || 0);
+}
+function estado(talhao, acao, regs) {
+  let last = null;
+  for (const r of regs) if (r.talhaoId === talhao.id && r.acao === acao.id && (!last || r.data > last.data || (r.data === last.data && (r.criado || 0) > (last.criado || 0)))) last = r;
+  const hoje = dayNum(todayISO());
+  if (!last) return { last: null, cls: "none" };
+  const inter = (last.proxDias !== undefined && last.proxDias !== null) ? +last.proxDias : defaultIntervalo(talhao, acao);
+  const since = hoje - dayNum(last.data);
+  if (!inter) return { last, since, cls: "" };
+  const due = addDays(last.data, inter); const falta = dayNum(due) - hoje;
+  const cls = falta < 0 ? "late" : falta <= (S.config.avisoDias ?? 7) ? "soon" : "ok";
+  return { last, since, due, falta, cls };
+}
+function alertas() {
+  const { talhoes, registos } = D(); const out = [];
+  for (const t of talhoes) for (const a of acoes()) {
+    const e = estado(t, a, registos);
+    if (e.cls === "late" || e.cls === "soon") out.push({ t, a, e });
+  }
+  return out.sort((x, y) => x.e.falta - y.e.falta);
+}
+
+/* ---------- vistas ---------- */
+const VIEWS = { hoje: vHoje, talhoes: vTalhoes, historico: vHistorico, resumos: vResumos };
+function go(v) {
+  if (v === "registar") { openRegisto(); return; }
+  S.view = v; lsSet("cv.view", v); render(); window.scrollTo({ top: 0 });
+}
+function render() {
+  document.querySelectorAll("nav.bottom button[data-go]").forEach(b => { if (b.dataset.go === S.view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+  const gate = S.backend === "fb" && S.auth !== "ok";
+  document.body.classList.toggle("gate", gate);
+  $("#main").innerHTML = gate ? vAuth() : (VIEWS[S.view] || vHoje)();
+}
+function demoBanner() {
+  if (!isDemo()) return "";
+  return `<div class="banner"><p><b>Estes são dados de exemplo</b> para ver como a app funciona. Desaparecem assim que criar o seu primeiro talhão.</p><button class="btn primary" data-act="novo-talhao">Criar o primeiro talhão</button></div>`;
+}
+function tipoTag(t) { return `<span class="tipo ${t.tipo}" style="--tc:${TIPO_C[t.tipo] || "var(--a-outro)"}">${esc(TIPOS[t.tipo] || "")}</span>`; }
+
+function vHoje() {
+  const { talhoes, registos } = D();
+  const al = alertas();
+  const hoje = todayISO();
+  const late = al.filter(x => x.e.cls === "late").length;
+  const intro = !S.ready && !talhoes.length ? `<div class="card empty">A abrir o caderno…</div>` : "";
+  return `<section class="view">
+    ${demoBanner()}
+    <div class="view-head"><div><div class="eyebrow">${esc(fmtDate(hoje))}</div><h2>Por fazer</h2>
+    <p class="lede">${al.length ? `${late ? `${late} atrasada${late > 1 ? "s" : ""}, ` : ""}${al.length - late} nos próximos ${S.config.avisoDias ?? 7} dias` : "Nada em atraso nem para os próximos dias."}</p></div>
+    ${al.length ? `<button class="btn small" data-act="calendario">Avisos no calendário</button>` : ""}</div>
+    ${intro}
+    ${al.length ? `<div class="alerts">${al.map(({ t, a, e }) => `
+      <div class="alert ${e.cls}">
+        <div class="badge num">${e.falta < 0 ? `${-e.falta} dia${e.falta < -1 ? "s" : ""}<br>atrasado` : e.falta === 0 ? "hoje" : `em ${e.falta} dia${e.falta > 1 ? "s" : ""}`}</div>
+        <div class="what"><b><span class="dot" style="--c:${acaoCor(a)};display:inline-block;margin-right:6px"></span>${esc(a.nome)} · ${esc(t.nome)}</b><span>${esc(castaTxt(t))} · último ${esc(fmtShort(e.last.data))} · prazo ${esc(fmtShort(e.due))}</span></div>
+        <div class="acts"><button class="btn small primary" data-act="feito" data-t="${t.id}" data-a="${a.id}">Feito hoje</button><button class="btn small ghost" data-act="dispensar" data-r="${e.last.id}" title="Não repetir esta ação">Dispensar</button></div>
+      </div>`).join("")}</div>` : ""}
+    <div class="view-head"><h2 style="font-size:1.25rem">Última vez em cada talhão</h2></div>
+    ${talhoes.length ? `<div class="plots">${[...talhoes].sort(byNome).map(t => plotCard(t, registos)).join("")}</div>` : (S.ready ? "" : "")}
+  </section>`;
+}
+function plotCard(t, registos) {
+  return `<article class="plot">
+    <div class="plot-head" data-act="ver-talhao" data-t="${t.id}"><div><h3>${esc(t.nome)}</h3><div class="sub">${esc(castaTxt(t))}${t.area ? ` · ${nf1.format(t.area)} ha` : ""}</div></div>${tipoTag(t)}</div>
+    <div class="lastgrid">${acoes().map(a => { const e = estado(t, a, registos); return `
+      <button class="last ${e.cls}" data-act="feito" data-t="${t.id}" data-a="${a.id}" aria-label="Registar ${esc(a.nome)} em ${esc(t.nome)}">
+        <span class="lab"><span class="dot" style="--c:${acaoCor(a)}"></span>${esc(a.nome)}</span>
+        <span class="val">${e.last ? esc(ago(e.since)) : "sem registo"}</span>
+        <span class="due">${e.due ? (e.falta < 0 ? `atrasado ${-e.falta} d` : e.falta === 0 ? "é hoje" : `próximo em ${e.falta} d`) : e.last ? esc(fmtDate(e.last.data)) : "toque para registar"}</span>
+      </button>`; }).join("")}</div>
+  </article>`;
+}
+
+function vTalhoes() {
+  const { talhoes, registos } = D();
+  const castas = [...new Set(talhoes.map(t => t.casta).filter(Boolean))];
+  const area = talhoes.reduce((s, t) => s + (+t.area || 0), 0);
+  return `<section class="view">
+    ${demoBanner()}
+    <div class="view-head"><div><h2>Talhões</h2><p class="lede">${talhoes.length} talhões · ${castas.length} castas${area ? ` · ${nf1.format(area)} ha` : ""}</p></div>
+    <div class="row"><div class="tabs" role="group" aria-label="Vista">${[["mapa", "Mapa"], ["lista", "Lista"]].map(([k, l]) => `<button data-act="tmodo" data-m="${k}" aria-pressed="${S.talhoesModo === k}">${l}</button>`).join("")}</div>
+    ${canAdmin() ? `<button class="btn primary" data-act="novo-talhao">Novo talhão</button>` : ""}</div></div>
+    ${S.talhoesModo === "mapa" ? vMapa(talhoes, registos) : talhoes.length ? `<div class="list">${[...talhoes].sort(byNome).map(t => {
+      const n = registos.filter(r => r.talhaoId === t.id).length;
+      return `<button class="item" data-act="ver-talhao" data-t="${t.id}"><span class="dot" style="--c:${TIPO_C[t.tipo]};width:14px;height:14px"></span><span class="t"><b>${esc(t.nome)}</b><span>${esc(castaTxt(t))} · ${esc(TIPOS[t.tipo] || "")}${t.area ? ` · ${nf1.format(t.area)} ha` : ""}</span></span><span class="r note">${n} registos</span></button>`;
+    }).join("")}</div>` : `<div class="card empty">Ainda não há talhões. Crie o primeiro para começar a registar.</div>`}
+  </section>`;
+}
+
+function regLine(r, showTalhao = true) {
+  const a = acaoById(r.acao), t = talhaoById(r.talhaoId);
+  const sub = [showTalhao && t ? t.nome : null, r.produto, r.notas, r.autorNome].filter(Boolean).map(esc).join(" · ");
+  return `<button class="item" data-act="editar-registo" data-r="${r.id}"><span class="dot" style="--c:${acaoCor(a)};width:12px;height:12px"></span>
+    <span class="t"><b>${esc(a.nome)}</b><span>${esc(fmtDate(r.data))}${sub ? " · " + sub : ""}</span></span>
+    <span class="r num">${r.pesoKg ? kg(r.pesoKg) : ""}</span></button>`;
+}
+function vHistorico() {
+  const { talhoes, registos } = D();
+  const f = S.hist;
+  const list = registos.filter(r => (!f.acao || r.acao === f.acao) && (!f.talhao || r.talhaoId === f.talhao))
+    .sort((a, b) => b.data.localeCompare(a.data) || (b.criado || 0) - (a.criado || 0));
+  let html = "", cur = "";
+  for (const r of list.slice(0, 400)) {
+    const m = r.data.slice(0, 7);
+    if (m !== cur) { cur = m; html += `<div class="month">${MESES[+m.slice(5) - 1]} ${m.slice(0, 4)}</div>`; }
+    html += regLine(r);
+  }
+  return `<section class="view">
+    ${demoBanner()}
+    <div class="view-head"><div><h2>Histórico</h2><p class="lede">${list.length} registos${list.length > 400 ? " (a mostrar os 400 mais recentes)" : ""}</p></div>
+    <button class="btn small" data-act="exportar">Exportar CSV</button></div>
+    <div class="inline">
+      <select id="f-acao" aria-label="Filtrar por ação"><option value="">Todas as ações</option>${acoes().map(a => `<option value="${a.id}" ${f.acao === a.id ? "selected" : ""}>${esc(a.nome)}</option>`).join("")}</select>
+      <select id="f-talhao" aria-label="Filtrar por talhão"><option value="">Todos os talhões</option>${talhoes.map(t => `<option value="${t.id}" ${f.talhao === t.id ? "selected" : ""}>${esc(t.nome)}</option>`).join("")}</select>
+    </div>
+    ${list.length ? `<div class="list">${html}</div>` : `<div class="card empty">Sem registos${f.acao || f.talhao ? " com estes filtros" : ". Use o botão + para registar a primeira ação"}.</div>`}
+  </section>`;
+}
+
+/* ---------- mapa ---------- */
+const MAP = { vb: null, full: null };
+function hereTalhao() {
+  if (!S.gps || S.gps.erro) return null;
+  const p = [S.gps.lng, S.gps.lat];
+  for (const t of D().talhoes) { const g = parseGeo(t.geo); if (g.length > 2 && inPoly(p, g)) return { t, dentro: true }; }
+  let best = null; for (const t of D().talhoes) { const g = parseGeo(t.geo); if (g.length > 2) { const d = distM(p, g); if (!best || d < best.d) best = { t, d }; } }
+  return best && best.d < 40 ? { t: best.t, dentro: false, d: best.d } : null;
+}
+function gpsBox() {
+  const g = S.gps;
+  if (!g) return `<div class="card gpsbox"><p><b>Em que talhão estou?</b><br><span class="note">Use o GPS do telemóvel para assinalar a sua posição no mapa.</span></p><button class="btn" data-act="gps">Localizar-me</button></div>`;
+  if (g.erro) return `<div class="card gpsbox"><p><b>GPS indisponível.</b> <span class="note">${esc(g.erro)} Toque no talhão no mapa para o escolher.</span></p></div>`;
+  if (g.aguarda) return `<div class="card gpsbox"><p>A procurar sinal de GPS…</p></div>`;
+  const h = hereTalhao();
+  return `<div class="card gpsbox"><p>${h ? `<b>${h.dentro ? "Está no" : "Está junto ao"} ${esc(h.t.nome)}</b><br><span class="note">${esc(castaTxt(h.t))} · ${esc(TIPOS[h.t.tipo] || "")} · precisão ±${Math.round(g.acc)} m</span>` : `<b>Não está dentro de nenhum talhão.</b><br><span class="note">Precisão ±${Math.round(g.acc)} m</span>`}</p>
+    ${h ? `<button class="btn primary" data-act="feito" data-t="${h.t.id}">Registar aqui</button>` : ""}<button class="btn ghost small" data-act="gps-off">Parar</button></div>`;
+}
+function vMapa(talhoes, registos) {
+  const geo = talhoes.map(t => ({ t, g: parseGeo(t.geo) })).filter(x => x.g.length > 2);
+  if (!geo.length) return `<div class="card empty">Ainda não há talhões com coordenadas. Em Definições pode importar um ficheiro KML ou GeoJSON com os limites dos talhões.</div>`;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  geo.forEach(({ g }) => g.forEach(([x, y]) => { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }));
+  const lat0 = (minY + maxY) / 2, kx = Math.cos(lat0 * Math.PI / 180) * 111320, ky = 110540; // metros
+  const X = x => (x - minX) * kx, Y = y => (maxY - y) * ky;
+  const W = X(maxX), H = Y(minY), m = Math.max(W, H) * 0.06;
+  MAP.full = [-m, -m, W + 2 * m, H + 2 * m]; MAP.proj = { X, Y };
+  if (!MAP.vb || MAP.key !== geo.length) { MAP.vb = MAP.full.slice(); MAP.key = geo.length; }
+  const fs = Math.max(W, H) / 38;
+  const here = hereTalhao();
+  const polys = geo.map(({ t, g }) => {
+    let cls = ""; if (S.mapaCor === "prazos") { const st = acoes().map(a => estado(t, a, registos).cls); cls = st.includes("late") ? "late" : st.includes("soon") ? "soon" : ""; }
+    if (here && here.t.id === t.id) cls += " here";
+    const fill = S.mapaCor === "prazos" ? (cls.includes("late") ? "var(--late)" : cls.includes("soon") ? "var(--warn)" : "var(--ok)") : (TIPO_C[t.tipo] || "var(--a-outro)");
+    const d = "M" + g.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join("L") + "Z";
+    const [cx, cy] = labelPt(g.map(([x, y]) => [X(x), Y(y)]));
+    return { t, d, cls, fill, cx, cy };
+  });
+  let me = "";
+  if (S.gps && !S.gps.erro && !S.gps.aguarda) { const px = X(S.gps.lng), py = Y(S.gps.lat); me = `<circle cx="${px}" cy="${py}" r="${Math.max(S.gps.acc, 2)}" fill="var(--a-sulfato)" fill-opacity=".18" stroke="var(--a-sulfato)" stroke-width="1" vector-effect="non-scaling-stroke"/><circle cx="${px}" cy="${py}" r="${fs * 0.35}" fill="var(--a-sulfato)" stroke="var(--surface)" stroke-width="2" vector-effect="non-scaling-stroke"/>`; }
+  const scaleM = [10, 20, 50, 100, 200, 500].find(v => v >= MAP.vb[2] / 6) || 500;
+  return `<div class="mapbar"><div class="tabs" role="group" aria-label="Cor do mapa"><button data-act="mcor" data-m="tipo" aria-pressed="${S.mapaCor === "tipo"}">Tipo de uva</button><button data-act="mcor" data-m="prazos" aria-pressed="${S.mapaCor === "prazos"}">Prazos</button></div>
+    <div class="legend">${S.mapaCor === "tipo" ? Object.keys(TIPOS).map(k => `<span><span class="dot" style="--c:${TIPO_C[k]}"></span>${TIPOS[k]}</span>`).join("") : `<span><span class="dot" style="--c:var(--late)"></span>Atrasado</span><span><span class="dot" style="--c:var(--warn)"></span>Em breve</span><span><span class="dot" style="--c:var(--ok)"></span>Em dia</span>`}</div></div>
+    ${gpsBox()}
+    <div class="map" id="map"><svg viewBox="${MAP.vb.join(" ")}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Mapa dos talhões">
+      ${polys.map(p => `<path class="plotpoly ${p.cls}" d="${p.d}" fill="${p.fill}" data-act="ver-talhao" data-t="${p.t.id}"><title>${esc(p.t.nome)} · ${esc(castaTxt(p.t))}</title></path>`).join("")}
+      ${polys.map(p => `<text x="${p.cx.toFixed(1)}" y="${p.cy.toFixed(1)}" font-size="${fs.toFixed(1)}">${esc(p.t.nome.replace(/^Talh[aã]o\s*/i, ""))}</text>`).join("")}
+      ${me}
+    </svg><span class="north">N ↑</span><span class="scale" id="map-scale">quadro ≈ ${nf.format(MAP.vb[2])} m de largura</span>
+    <div class="zoom"><button data-act="zoom" data-z="0.6" aria-label="Aproximar">+</button><button data-act="zoom" data-z="1.6" aria-label="Afastar">−</button><button data-act="zoom" data-z="0" aria-label="Ver tudo" style="font-size:.8rem">⤢</button></div></div>
+    <p class="note" style="margin:0">Toque num talhão para ver o histórico e registar. Arraste para mover o mapa.</p>`;
+}
+function labelPt(P) { // centroide; se cair fora, meio do troço horizontal mais largo
+  let A = 0, cx = 0, cy = 0;
+  for (let i = 0; i < P.length; i++) { const [x1, y1] = P[i], [x2, y2] = P[(i + 1) % P.length]; const c = x1 * y2 - x2 * y1; A += c; cx += (x1 + x2) * c; cy += (y1 + y2) * c; }
+  if (!A) return P[0]; cx /= 3 * A; cy /= 3 * A;
+  const xs = []; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [xi, yi] = P[i], [xj, yj] = P[j]; if ((yi > cy) !== (yj > cy)) xs.push((xj - xi) * (cy - yi) / (yj - yi) + xi); }
+  xs.sort((m, n) => m - n); let best = null;
+  for (let i = 0; i + 1 < xs.length; i += 2) if (!best || xs[i + 1] - xs[i] > best[1] - best[0]) best = [xs[i], xs[i + 1]];
+  return best && !(cx > best[0] && cx < best[1] && inPoly([cx, cy], P)) ? [(best[0] + best[1]) / 2, cy] : [cx, cy];
+}
+function setVB(vb) { MAP.vb = vb; const svg = $("#map svg"); if (svg) svg.setAttribute("viewBox", vb.join(" ")); const sc = $("#map-scale"); if (sc) sc.textContent = `quadro ≈ ${nf.format(vb[2])} m de largura`; }
+function zoom(f, cx, cy) {
+  if (!f) return setVB(MAP.full.slice());
+  const [x, y, w, h] = MAP.vb; cx = cx ?? x + w / 2; cy = cy ?? y + h / 2;
+  const nw = Math.max(20, Math.min(MAP.full[2] * 2, w * f)), nh = nw * h / w;
+  setVB([cx - (cx - x) * nw / w, cy - (cy - y) * nh / h, nw, nh]);
+}
+(() => { // arrastar e beliscar
+  const pts = new Map(); let start = null, moved = false;
+  const svgPt = (svg, cx, cy) => { const r = svg.getBoundingClientRect(); const [x, y, w, h] = MAP.vb; const s = Math.max(w / r.width, h / r.height); return [x + w / 2 + (cx - r.left - r.width / 2) * s, y + h / 2 + (cy - r.top - r.height / 2) * s, s]; };
+  document.addEventListener("pointerdown", e => { const svg = e.target.closest && e.target.closest("#map svg"); if (!svg) return; pts.set(e.pointerId, [e.clientX, e.clientY]); start = { vb: MAP.vb.slice(), pts: new Map(pts) }; moved = false; });
+  document.addEventListener("pointermove", e => {
+    if (!pts.has(e.pointerId)) return; const svg = $("#map svg"); if (!svg) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
+    const r = svg.getBoundingClientRect(); const [x, y, w, h] = start.vb; const s = Math.max(w / r.width, h / r.height);
+    const now = [...pts.values()], was = [...start.pts.values()];
+    if (now.length === 1 && was.length === 1) { const dx = now[0][0] - was[0][0], dy = now[0][1] - was[0][1]; if (Math.hypot(dx, dy) > 6) moved = true; if (moved) { svg.classList.add("drag"); setVB([x - dx * s, y - dy * s, w, h]); } }
+    else if (now.length >= 2 && was.length >= 2) { moved = true; const d0 = Math.hypot(was[0][0] - was[1][0], was[0][1] - was[1][1]), d1 = Math.hypot(now[0][0] - now[1][0], now[0][1] - now[1][1]); MAP.vb = start.vb.slice(); const [cx, cy] = svgPt(svg, (was[0][0] + was[1][0]) / 2, (was[0][1] + was[1][1]) / 2); zoom(d0 / Math.max(d1, 1), cx, cy); }
+  });
+  const end = e => { if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId); const svg = $("#map svg"); svg && svg.classList.remove("drag"); if (pts.size) start = { vb: MAP.vb.slice(), pts: new Map(pts) }; };
+  document.addEventListener("pointerup", end); document.addEventListener("pointercancel", end);
+  document.addEventListener("click", e => { if (moved && e.target.closest && e.target.closest("#map")) { e.stopPropagation(); moved = false; } }, true);
+  document.addEventListener("wheel", e => { const svg = e.target.closest && e.target.closest("#map svg"); if (!svg) return; e.preventDefault(); const [cx, cy] = svgPt(svg, e.clientX, e.clientY); zoom(e.deltaY > 0 ? 1.2 : 0.83, cx, cy); }, { passive: false });
+})();
+let gpsWatch = null;
+function startGps() {
+  if (!navigator.geolocation) { S.gps = { erro: "Este aparelho não dá acesso à localização." }; render(); return; }
+  S.gps = { aguarda: true }; render();
+  try {
+    gpsWatch = navigator.geolocation.watchPosition(p => { S.gps = { lng: p.coords.longitude, lat: p.coords.latitude, acc: p.coords.accuracy }; render(); },
+      err => { S.gps = { erro: err.code === 1 ? "O acesso à localização foi recusado nesta vista." : "Não foi possível obter a posição." }; stopGps(true); render(); },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+  } catch { S.gps = { erro: "O acesso à localização não é permitido nesta vista." }; render(); }
+}
+function stopGps(keep) { if (gpsWatch !== null) { try { navigator.geolocation.clearWatch(gpsWatch); } catch {} gpsWatch = null; } if (!keep) { S.gps = null; render(); } }
+
+/* ---------- importar talhões (KML / GeoJSON) ---------- */
+function parseTalhoesFile(text) {
+  const out = []; const tipoOf = s => { s = String(s || "").toLowerCase(); return s.startsWith("bran") ? "branco" : s.startsWith("ros") ? "rose" : s.startsWith("tint") ? "tinto" : ""; };
+  const t = text.trim();
+  if (t.startsWith("{")) {
+    const j = JSON.parse(t); const feats = j.type === "FeatureCollection" ? j.features : [j];
+    for (const f of feats) {
+      const g = f.geometry; if (!g) continue; const pr = f.properties || {};
+      const ring = g.type === "Polygon" ? g.coordinates[0] : g.type === "MultiPolygon" ? g.coordinates[0][0] : null; if (!ring) continue;
+      const pick = (...ks) => { for (const k of Object.keys(pr)) if (ks.includes(k.toLowerCase())) return pr[k]; return ""; };
+      out.push({ nome: String(pick("nome", "name") || `Talhão ${out.length + 1}`).trim(), tipo: tipoOf(pick("tipo", "type")), casta: String(pick("casta", "variety") || "").trim(), pts: ring.map(c => [c[0], c[1]]) });
+    }
+  } else {
+    const doc = new DOMParser().parseFromString(t, "application/xml");
+    for (const pm of doc.getElementsByTagName("Placemark")) {
+      const c = pm.getElementsByTagName("coordinates")[0]; if (!c || !pm.getElementsByTagName("Polygon")[0]) continue;
+      const raw = (pm.getElementsByTagName("name")[0]?.textContent || "").trim();
+      const m = raw.match(/^(.*?)\s*\(\s*([^-–)]+?)\s*[-–]\s*([^)]*?)\s*\)\s*$/);
+      const data = {}; for (const d of pm.getElementsByTagName("Data")) data[(d.getAttribute("name") || "").toLowerCase()] = d.getElementsByTagName("value")[0]?.textContent || "";
+      for (const d of pm.getElementsByTagName("SimpleData")) data[(d.getAttribute("name") || "").toLowerCase()] = d.textContent || "";
+      out.push({ nome: (m ? m[1] : raw) || `Talhão ${out.length + 1}`, tipo: tipoOf(data.tipo || (m && m[2])), casta: String(data.casta || (m && m[3]) || "").trim(), pts: c.textContent.trim().split(/\s+/).map(p => p.split(",").slice(0, 2).map(Number)) });
+    }
+  }
+  return out.filter(x => x.pts.length > 2 && x.pts.every(p => isFinite(p[0]) && isFinite(p[1])));
+}
+function openImport(text, fname) {
+  let list; try { list = parseTalhoesFile(text); } catch { list = []; }
+  if (!list.length) { toast("Não encontrei talhões (polígonos) neste ficheiro."); return; }
+  const existing = new Map(S.talhoes.map(t => [t.nome.toLowerCase(), t]));
+  const novos = list.filter(x => !existing.has(x.nome.toLowerCase())).length;
+  sheet(`<div class="row" style="justify-content:space-between"><h2>Importar talhões</h2><button class="iconbtn" data-act="fechar" aria-label="Fechar">✕</button></div>
+    <p style="margin:0">${esc(fname)}: <b>${list.length} talhões</b>. ${novos} novos, ${list.length - novos} já existentes (pelo nome) que ficam com os limites, o tipo e a casta do ficheiro. Os registos de cada talhão mantêm-se.</p>
+    <div class="list" style="max-height:40vh;overflow:auto">${list.map(x => `<div class="item" style="cursor:default"><span class="dot" style="--c:${TIPO_C[x.tipo] || "var(--a-outro)"}"></span><span class="t"><b>${esc(x.nome)}</b><span>${esc(x.casta || "Casta por definir")} · ${esc(TIPOS[x.tipo] || "tipo por definir")} · ${nf1.format(areaHa(x.pts))} ha</span></span><span class="r note">${existing.has(x.nome.toLowerCase()) ? "atualizar" : "novo"}</span></div>`).join("")}</div>
+    <div class="formbar"><button class="btn primary" data-act="confirmar-import">Importar ${list.length} talhões</button></div>`, s => {
+    s.addEventListener("click", e => {
+      if (!e.target.closest("[data-act='confirmar-import']")) return; e.stopPropagation();
+      if (S.readOnly) return blockDemo();
+      for (const x of list) {
+        const old = existing.get(x.nome.toLowerCase()); const area = Math.round(areaHa(x.pts) * 100) / 100;
+        const doc = { ...(old || { prazos: {}, criado: Date.now() }), nome: x.nome, geo: geoStr(x.pts), area, tipo: x.tipo || old?.tipo || "tinto", casta: x.casta || old?.casta || "" };
+        delete doc.id; write("set", "talhoes", old ? old.id : uid(), doc);
+      }
+      closeSheet(); MAP.vb = null; S.talhoesModo = "mapa"; go("talhoes"); toast(`${list.length} talhões importados`);
+    });
+  });
+}
+
+/* ---------- resumos ---------- */
+function isoWeek(s) {
+  const d = new Date(dayNum(s) * 864e5); const day = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - day + 3); const y = d.getUTCFullYear();
+  const jan4 = new Date(Date.UTC(y, 0, 4)); const w = 1 + Math.round(((d - jan4) / 864e5 - 3 + ((jan4.getUTCDay() + 6) % 7)) / 7);
+  return { y, w };
+}
+function periodo(modo, anc) {
+  const [y, m] = anc.split("-").map(Number);
+  if (modo === "ano") return { a: `${y}-01-01`, b: `${y}-12-31`, label: String(y) };
+  if (modo === "mes") { const last = new Date(Date.UTC(y, m, 0)).getUTCDate(); return { a: `${y}-${pad(m)}-01`, b: `${y}-${pad(m)}-${last}`, label: `${MESES[m - 1]} ${y}` }; }
+  const dn = dayNum(anc); const wd = (new Date(dn * 864e5).getUTCDay() + 6) % 7; const a = fromDay(dn - wd), b = fromDay(dn - wd + 6);
+  const { w } = isoWeek(anc); return { a, b, label: `Semana ${w} · ${fmtShort(a)} – ${fmtShort(b)}` };
+}
+function shift(modo, anc, n) {
+  if (modo === "semana") return addDays(anc, 7 * n);
+  const [y, m] = anc.split("-").map(Number);
+  if (modo === "mes") { const d = new Date(Date.UTC(y, m - 1 + n, 1)); return isoOf(d); }
+  return `${y + n}-${anc.slice(5, 7)}-01`;
+}
+function prevYear(p, modo) {
+  if (modo === "semana") return { a: addDays(p.a, -364), b: addDays(p.b, -364) };
+  const f = s => `${+s.slice(0, 4) - 1}${s.slice(4)}`.replace(/-02-29$/, "-02-28"); return { a: f(p.a), b: f(p.b) };
+}
+function deltaTxt(cur, prev) {
+  if (!prev) return `<span class="d">sem dados no ano anterior</span>`;
+  const p = Math.round((cur - prev) / prev * 100);
+  return `<span class="d"><span class="delta ${p >= 0 ? "up" : "down"}">${p >= 0 ? "▲" : "▼"} ${Math.abs(p)}%</span> vs. ano anterior</span>`;
+}
+function bars(rows, total) {
+  const max = Math.max(...rows.map(r => r.v), 1);
+  return `<div class="bars">${rows.map(r => `<div class="bar"><div class="top"><span>${r.label}</span><span class="num">${kg(r.v)}${total ? ` · ${Math.round(r.v / total * 100)}%` : ""}</span></div><div class="track"><div class="fill" style="width:${(r.v / max * 100).toFixed(1)}%;--c:${r.c}"></div></div></div>`).join("")}</div>`;
+}
+function vResumos() {
+  const { talhoes, registos } = D();
+  const pesoIds = new Set(acoes().filter(a => a.peso).map(a => a.id));
+  const colh = registos.filter(r => pesoIds.has(r.acao) && +r.pesoKg > 0);
+  const { modo, ancora } = S.res;
+  const p = periodo(modo, ancora), pp = prevYear(p, modo);
+  const inP = (r, q) => r.data >= q.a && r.data <= q.b;
+  const cur = colh.filter(r => inP(r, p)), prev = colh.filter(r => inP(r, pp));
+  const sum = a => a.reduce((s, r) => s + +r.pesoKg, 0);
+  const total = sum(cur), totalPrev = sum(prev);
+  const tOf = r => talhaoById(r.talhaoId) || { casta: "(talhão apagado)", tipo: "", nome: "(talhão apagado)" };
+  const group = (arr, key) => { const m = new Map(); for (const r of arr) { const k = key(tOf(r)); m.set(k, (m.get(k) || 0) + +r.pesoKg); } return m; };
+  const byTipo = group(cur, t => t.tipo), byTipoPrev = group(prev, t => t.tipo);
+  const byCasta = [...group(cur, t => castaTxt(t))].sort((a, b) => b[1] - a[1]);
+  const castaTipo = {}; talhoes.forEach(t => castaTipo[castaTxt(t)] = t.tipo);
+  const byTalhao = [...group(cur, t => t.nome)].sort((a, b) => b[1] - a[1]);
+  const areaColhida = [...new Set(cur.map(r => r.talhaoId))].reduce((s, id) => s + (+(talhaoById(id) || {}).area || 0), 0);
+  const trat = acoes().filter(a => !a.peso).map(a => ({ a, n: registos.filter(r => r.acao === a.id && inP(r, p)).length }));
+
+  // evolução anual
+  const anos = [...new Set(colh.map(r => +r.data.slice(0, 4)))].sort();
+  const porAno = anos.map(y => { const o = { y, tinto: 0, branco: 0, rose: 0 }; colh.filter(r => +r.data.slice(0, 4) === y).forEach(r => { const tp = tOf(r).tipo; if (o[tp] !== undefined) o[tp] += +r.pesoKg; }); return o; });
+  const castas = [...new Set(talhoes.map(castaTxt))];
+  const anosT = anos.slice(-5);
+  const castaAno = castas.map(c => ({ c, vals: anosT.map(y => colh.filter(r => +r.data.slice(0, 4) === y && castaTxt(tOf(r)) === c).reduce((s, r) => s + +r.pesoKg, 0)) }));
+
+  return `<section class="view">
+    ${demoBanner()}
+    <div class="view-head"><div><h2>Resumos</h2><p class="lede">Peso colhido por casta, tipo de uva e talhão.</p></div>
+      <div class="tabs" role="group" aria-label="Período">${[["semana", "Semana"], ["mes", "Mês"], ["ano", "Ano"]].map(([k, l]) => `<button data-act="modo" data-m="${k}" aria-pressed="${modo === k}">${l}</button>`).join("")}</div></div>
+    <div class="pager"><button class="iconbtn" data-act="per" data-n="-1" aria-label="Período anterior">‹</button><b>${esc(p.label)}</b><button class="iconbtn" data-act="per" data-n="1" aria-label="Período seguinte">›</button></div>
+    <div class="kpis">
+      <div class="kpi"><div class="k">Total colhido</div><div class="v num">${kg(total)}</div>${deltaTxt(total, totalPrev)}</div>
+      ${["tinto", "branco", "rose"].map(k => `<div class="kpi"><div class="k"><span class="dot" style="--c:${TIPO_C[k]};display:inline-block;margin-right:6px"></span>${TIPOS[k]}</div><div class="v num">${kg(byTipo.get(k) || 0)}</div>${deltaTxt(byTipo.get(k) || 0, byTipoPrev.get(k) || 0)}</div>`).join("")}
+      ${areaColhida ? `<div class="kpi"><div class="k">Rendimento</div><div class="v num">${nf.format(total / areaColhida)}</div><span class="d">kg por hectare colhido</span></div>` : ""}
+    </div>
+    ${total ? `<div class="grid2">
+      <div class="card stack"><h3>Por casta</h3>${bars(byCasta.map(([c, v]) => ({ label: esc(c), v, c: TIPO_C[castaTipo[c]] || "var(--a-outro)" })), total)}</div>
+      <div class="card stack"><h3>Por talhão</h3>${bars(byTalhao.map(([n, v]) => ({ label: esc(n), v, c: "var(--leaf)" })), total)}</div>
+    </div>` : `<div class="card empty">Sem colheitas registadas neste período.</div>`}
+    <div class="card stack"><h3>Tratamentos neste período</h3><div class="row">${trat.map(({ a, n }) => `<span class="chip"><span class="dot" style="--c:${acaoCor(a)}"></span>${esc(a.nome)}: <span class="num">${n}</span></span>`).join("")}</div></div>
+    ${porAno.length ? `<div class="card stack"><h3>Evolução anual da colheita</h3>
+      <div class="legend">${["tinto", "branco", "rose"].map(k => `<span><span class="dot" style="--c:${TIPO_C[k]}"></span>${TIPOS[k]}</span>`).join("")}</div>
+      ${yearChart(porAno)}
+      ${castaAno.length && anosT.length ? `<div class="tablewrap"><table><thead><tr><th>Casta</th>${anosT.map(y => `<th>${y}</th>`).join("")}</tr></thead><tbody>
+        ${castaAno.map(r => `<tr><td>${esc(r.c)}</td>${r.vals.map((v, i) => { const pv = i ? r.vals[i - 1] : 0; const d = pv && v ? Math.round((v - pv) / pv * 100) : null; return `<td class="num">${v ? kg(v) : "–"}${d !== null ? ` <span class="delta ${d >= 0 ? "up" : "down"}" style="font-size:.78em">${d >= 0 ? "+" : ""}${d}%</span>` : ""}</td>`; }).join("")}</tr>`).join("")}
+        <tr><td><b>Total</b></td>${anosT.map(y => { const o = porAno.find(x => x.y === y); return `<td class="num"><b>${kg(o.tinto + o.branco + o.rose)}</b></td>`; }).join("")}</tr>
+      </tbody></table></div>` : ""}
+    </div>` : ""}
+  </section>`;
+}
+function yearChart(rows) {
+  const W = 640, H = 240, L = 52, R = 12, T = 12, B = 28;
+  const tot = rows.map(r => r.tinto + r.branco + r.rose);
+  const maxV = Math.max(...tot, 1);
+  const step = [1, 2, 5].map(m => m * 10 ** Math.floor(Math.log10(maxV / 4))).concat([10 * 10 ** Math.floor(Math.log10(maxV / 4))]).find(s => maxV / s <= 5);
+  const top = Math.ceil(maxV / step) * step;
+  const y = v => T + (H - T - B) * (1 - v / top);
+  const bw = Math.min(56, (W - L - R) / rows.length * 0.6);
+  const x = i => L + (W - L - R) * (i + 0.5) / rows.length;
+  let g = "";
+  for (let v = 0; v <= top + 1e-9; v += step) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v >= 10000 ? nf1.format(v / 1000) + " t" : nf.format(v)}</text>`;
+  rows.forEach((r, i) => {
+    let acc = 0; const segs = ["tinto", "branco", "rose"].filter(k => r[k] > 0);
+    segs.forEach((k, j) => {
+      const y0 = y(acc), y1 = y(acc + r[k]); acc += r[k];
+      const h = Math.max(0, y0 - y1 - (j < segs.length - 1 ? 2 : 0));
+      const isTop = j === segs.length - 1;
+      const xx = x(i) - bw / 2;
+      g += isTop
+        ? `<path d="M${xx},${y0} V${y1 + 4} Q${xx},${y1} ${xx + 4},${y1} H${xx + bw - 4} Q${xx + bw},${y1} ${xx + bw},${y1 + 4} V${y0} Z" fill="${TIPO_C[k]}"/>`
+        : `<rect x="${xx}" y="${y1 + 2}" width="${bw}" height="${h}" fill="${TIPO_C[k]}"/>`;
+    });
+    g += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${r.y}</text>`;
+    g += `<rect x="${x(i) - (W - L - R) / rows.length / 2}" y="${T}" width="${(W - L - R) / rows.length}" height="${H - T - B}" fill="transparent" data-tip="${i}"/>`;
+  });
+  return `<div class="chartwrap" id="yc"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Colheita total por ano e tipo de uva">${g}<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)" stroke-width="1"/></svg><div class="tip" hidden></div></div>`;
+}
+
+/* ---------- folhas (formulários) ---------- */
+function sheet(html, onMount) {
+  $("#layer").innerHTML = `<div class="sheet-bg" data-act="fechar-fundo"><div class="sheet" role="dialog" aria-modal="true">${html}</div></div>`;
+  const s = $(".sheet"); onMount && onMount(s);
+  const f = s.querySelector("input:not([type=checkbox]), select, textarea"); if (f && window.innerWidth > 700) f.focus();
+}
+function closeSheet() { $("#layer").innerHTML = ""; }
+let toastT;
+function toast(msg) {
+  clearTimeout(toastT); let el = $(".toast"); if (!el) { el = document.createElement("div"); el.className = "toast"; el.setAttribute("role", "status"); document.body.appendChild(el); }
+  el.textContent = msg; toastT = setTimeout(() => el.remove(), 3200);
+}
+function blockDemo() {
+  if (isDemo()) { toast("Crie primeiro um talhão. Os dados de exemplo não se podem alterar."); return true; }
+  if (S.readOnly) { toast("Só tem acesso de leitura."); return true; }
+  return false;
+}
+
+function openRegisto(pre = {}, editing = null) {
+  if (blockDemo()) return;
+  const r = editing || {};
+  let acaoId = r.acao || pre.acao || acoes()[0].id;
+  const sel = new Set(editing ? [r.talhaoId] : pre.talhao ? [pre.talhao] : []);
+  const talhoes = [...S.talhoes].sort(byNome);
+  const draw = s => {
+    const a = acaoById(acaoId);
+    const def = sel.size === 1 ? defaultIntervalo(talhaoById([...sel][0]), a) : (+a.intervalo || 0);
+    const prox = editing ? (r.proxDias ?? def) : def;
+    s.innerHTML = `
+      <div class="row" style="justify-content:space-between"><h2>${editing ? "Editar registo" : "Registar"}</h2><button class="iconbtn" data-act="fechar" aria-label="Fechar">✕</button></div>
+      <div class="field"><span class="lbl">O que foi feito?</span><div class="seg">${acoes().map(x => `<button type="button" data-act="r-acao" data-a="${x.id}" aria-pressed="${x.id === acaoId}"><span class="dot" style="--c:${acaoCor(x)}"></span>${esc(x.nome)}</button>`).join("")}</div></div>
+      <div class="field"><label for="r-data">Data</label><input type="date" id="r-data" value="${esc(r.data || todayISO())}" max="${addDays(todayISO(), 1)}"></div>
+      <div class="field"><span class="lbl">${editing ? "Talhão" : "Em que talhões?"}</span>${!editing && talhoes.length > 1 ? `<span class="hint">Pode escolher vários. Fica um registo por talhão.</span>` : ""}
+        <div class="pick">${talhoes.map(t => `<label><input type="${editing ? "radio" : "checkbox"}" name="r-t" value="${t.id}" ${sel.has(t.id) ? "checked" : ""}><span><b>${esc(t.nome)}</b><small>${esc(castaTxt(t))} · ${esc(TIPOS[t.tipo] || "")}</small></span>
+          ${a.peso ? `<input class="kg num" type="number" inputmode="decimal" min="0" step="any" placeholder="kg" data-kg="${t.id}" aria-label="Peso em kg para ${esc(t.nome)}" value="${editing && r.talhaoId === t.id && r.pesoKg ? r.pesoKg : ""}" ${sel.has(t.id) ? "" : "hidden"}>` : "<span></span>"}</label>`).join("")}</div></div>
+      ${a.peso ? "" : `<div class="field"><label for="r-prod">Produto e dose <span class="note">(opcional)</span></label><input type="text" id="r-prod" value="${esc(r.produto || "")}" placeholder="ex.: calda bordalesa 2%"></div>`}
+      <div class="field"><label for="r-prox">Repetir daqui a quantos dias?</label><input type="number" id="r-prox" inputmode="numeric" min="0" value="${prox || ""}" placeholder="0 = não avisar"><span class="hint">Deixe vazio ou 0 se não for para repetir (por exemplo, o último tratamento do ano).</span></div>
+      <div class="field"><label for="r-notas">Notas <span class="note">(opcional)</span></label><textarea id="r-notas" placeholder="tempo, praga observada, quem fez…">${esc(r.notas || "")}</textarea></div>
+      <p class="err" id="r-err" hidden></p>
+      <div class="formbar">${editing ? `<button class="btn danger" data-act="apagar-registo" data-r="${r.id}">Apagar</button>` : ""}<button class="btn primary" data-act="guardar-registo">Guardar</button></div>`;
+  };
+  sheet("", s => {
+    draw(s);
+    s.addEventListener("change", e => {
+      if (e.target.name === "r-t") {
+        if (editing) sel.clear();
+        e.target.checked ? sel.add(e.target.value) : sel.delete(e.target.value);
+        s.querySelectorAll("[data-kg]").forEach(k => k.hidden = !sel.has(k.dataset.kg));
+        if (!editing) { const a = acaoById(acaoId); const def = sel.size === 1 ? defaultIntervalo(talhaoById([...sel][0]), a) : (+a.intervalo || 0); $("#r-prox", s).value = def || ""; }
+      }
+    });
+    s.addEventListener("click", e => {
+      const b = e.target.closest("[data-act]"); if (!b) return;
+      if (b.dataset.act === "r-acao") { const keep = { data: $("#r-data", s).value, notas: $("#r-notas", s).value }; acaoId = b.dataset.a; draw(s); $("#r-data", s).value = keep.data; $("#r-notas", s).value = keep.notas; e.stopPropagation(); }
+      if (b.dataset.act === "guardar-registo") {
+        e.stopPropagation();
+        const a = acaoById(acaoId); const data = $("#r-data", s).value; const err = $("#r-err", s);
+        const ids = [...sel];
+        if (!data) { err.textContent = "Escolha a data."; err.hidden = false; return; }
+        if (!ids.length) { err.textContent = "Escolha pelo menos um talhão."; err.hidden = false; return; }
+        const proxV = $("#r-prox", s).value; const proxDias = proxV === "" ? 0 : Math.max(0, Math.round(+proxV));
+        const base = { acao: a.id, data, proxDias, notas: $("#r-notas", s).value.trim(), produto: a.peso ? undefined : ($("#r-prod", s)?.value.trim() || undefined) };
+        for (const id of ids) {
+          const kgEl = s.querySelector(`[data-kg="${id}"]`); const peso = a.peso && kgEl && kgEl.value ? +String(kgEl.value).replace(",", ".") : undefined;
+          const doc = { ...base, talhaoId: id, pesoKg: peso, criado: editing ? (r.criado || Date.now()) : Date.now(),
+            autor: editing ? r.autor : (S.user ? S.user.email.toLowerCase() : undefined), autorNome: editing ? r.autorNome : (S.user ? (S.user.displayName || S.user.email.split("@")[0]) : undefined) };
+          write("set", "registos", editing ? r.id : uid(), doc);
+        }
+        closeSheet(); toast(editing ? "Registo atualizado" : ids.length > 1 ? `${ids.length} registos guardados` : "Registo guardado");
+      }
+      if (b.dataset.act === "apagar-registo") {
+        e.stopPropagation();
+        if (b.dataset.confirm) { write("delete", "registos", r.id); closeSheet(); toast("Registo apagado"); }
+        else { b.dataset.confirm = "1"; b.textContent = "Confirmar: apagar"; }
+      }
+    });
+  });
+}
+
+function openTalhao(t = null) {
+  if (!canAdmin()) { toast("Só o responsável da quinta pode criar ou alterar talhões."); return; }
+  if (!t && S.readOnly) return blockDemo();
+  if (t && blockDemo()) return;
+  const castas = [...new Set(S.talhoes.map(x => x.casta))];
+  const sugest = ["Touriga Nacional", "Touriga Franca", "Tinta Roriz", "Tinto Cão", "Baga", "Castelão", "Trincadeira", "Alvarinho", "Loureiro", "Arinto", "Avesso", "Encruzado", "Fernão Pires", "Malvasia Fina", "Síria", "Moscatel Galego"];
+  sheet(`
+    <div class="row" style="justify-content:space-between"><h2>${t ? "Editar talhão" : "Novo talhão"}</h2><button class="iconbtn" data-act="fechar" aria-label="Fechar">✕</button></div>
+    <div class="field"><label for="t-nome">Nome do talhão</label><input type="text" id="t-nome" value="${esc(t?.nome || "")}" placeholder="ex.: Talhão da Eira" autocomplete="off"></div>
+    <div class="field"><label for="t-casta">Casta <span class="note">(pode ficar por definir)</span></label><input type="text" id="t-casta" list="castas" value="${esc(t?.casta || "")}" placeholder="ex.: Touriga Nacional" autocomplete="off"><datalist id="castas">${[...new Set([...castas, ...sugest])].map(c => `<option value="${esc(c)}">`).join("")}</datalist></div>
+    <div class="field"><span class="lbl">Tipo de vinho</span><div class="seg" id="t-tipo">${Object.entries(TIPOS).map(([k, l]) => `<button type="button" data-tipo="${k}" aria-pressed="${(t?.tipo || "tinto") === k}"><span class="dot" style="--c:${TIPO_C[k]}"></span>${l}</button>`).join("")}</div></div>
+    <div class="field"><label for="t-area">Área em hectares <span class="note">(opcional, para calcular kg/ha)</span></label><input type="number" id="t-area" inputmode="decimal" min="0" step="any" value="${t?.area ?? ""}" placeholder="ex.: 1,2"></div>
+    <details><summary class="lbl" style="cursor:pointer;font-weight:700">Prazos próprios deste talhão</summary>
+      <p class="note">Deixe vazio para usar o prazo geral de cada ação (em Definições).</p>
+      <div class="stack">${acoes().map(a => `<div class="inline" style="align-items:center"><label for="tp-${a.id}"><span class="dot" style="--c:${acaoCor(a)};display:inline-block;margin-right:6px"></span>${esc(a.nome)}</label><input type="number" id="tp-${a.id}" min="0" inputmode="numeric" value="${t?.prazos?.[a.id] ?? ""}" placeholder="geral: ${+a.intervalo || "sem aviso"}${+a.intervalo ? " dias" : ""}"></div>`).join("")}</div>
+    </details>
+    <p class="err" id="t-err" hidden></p>
+    <div class="formbar">${t ? `<button class="btn danger" data-act="apagar-talhao">Apagar talhão</button>` : ""}<button class="btn primary" data-act="guardar-talhao">Guardar</button></div>
+  `, s => {
+    s.addEventListener("click", e => {
+      const tb = e.target.closest("[data-tipo]");
+      if (tb) { s.querySelectorAll("[data-tipo]").forEach(x => x.setAttribute("aria-pressed", x === tb)); return; }
+      const b = e.target.closest("[data-act]"); if (!b) return;
+      if (b.dataset.act === "guardar-talhao") {
+        e.stopPropagation();
+        const nome = $("#t-nome", s).value.trim(), casta = $("#t-casta", s).value.trim();
+        const err = $("#t-err", s);
+        if (!nome) { err.textContent = "Escreva o nome do talhão."; err.hidden = false; return; }
+        const prazos = {}; acoes().forEach(a => { const v = $(`#tp-${a.id}`, s).value; if (v !== "") prazos[a.id] = Math.max(0, Math.round(+v)); });
+        const areaV = $("#t-area", s).value;
+        const doc = { ...(t ? { geo: t.geo } : {}), nome, casta, tipo: s.querySelector('[data-tipo][aria-pressed="true"]').dataset.tipo, area: areaV ? +areaV : undefined, prazos, criado: t?.criado || Date.now() };
+        const wasDemo = isDemo();
+        write("set", "talhoes", t ? t.id : uid(), doc); closeSheet(); toast(t ? "Talhão atualizado" : "Talhão criado");
+        if (wasDemo) go("talhoes");
+      }
+      if (b.dataset.act === "apagar-talhao") {
+        e.stopPropagation();
+        const n = S.registos.filter(r => r.talhaoId === t.id).length;
+        if (b.dataset.confirm) { write("delete", "talhoes", t.id); S.registos.filter(r => r.talhaoId === t.id).forEach(r => write("delete", "registos", r.id)); closeSheet(); toast("Talhão apagado"); }
+        else { b.dataset.confirm = "1"; b.textContent = n ? `Confirmar: apagar com ${n} registos` : "Confirmar: apagar"; }
+      }
+    });
+  });
+}
+
+function openVerTalhao(id) {
+  const t = talhaoById(id); if (!t) return;
+  const { registos } = D();
+  const regs = registos.filter(r => r.talhaoId === id).sort((a, b) => b.data.localeCompare(a.data));
+  const colh = regs.filter(r => +r.pesoKg > 0); const porAno = {}; colh.forEach(r => { const y = r.data.slice(0, 4); porAno[y] = (porAno[y] || 0) + +r.pesoKg; });
+  const anos = Object.keys(porAno).sort().slice(-4);
+  sheet(`
+    <div class="row" style="justify-content:space-between;align-items:start"><div><h2>${esc(t.nome)}</h2><p class="lede" style="margin:2px 0 0">${esc(castaTxt(t))}${t.area ? ` · ${nf1.format(t.area)} ha` : ""}</p></div><div class="row">${tipoTag(t)}<button class="iconbtn" data-act="fechar" aria-label="Fechar">✕</button></div></div>
+    ${anos.length ? `<div class="kpis">${anos.map(y => `<div class="kpi"><div class="k">Colheita ${y}</div><div class="v num" style="font-size:1.3rem">${kg(porAno[y])}</div>${t.area ? `<span class="d">${nf.format(porAno[y] / t.area)} kg/ha</span>` : ""}</div>`).join("")}</div>` : ""}
+    <div class="lastgrid card" style="padding:0">${acoes().map(a => { const e = estado(t, a, registos); return `<button class="last ${e.cls}" data-act="feito" data-t="${t.id}" data-a="${a.id}"><span class="lab"><span class="dot" style="--c:${acaoCor(a)}"></span>${esc(a.nome)}</span><span class="val">${e.last ? esc(fmtDate(e.last.data)) : "sem registo"}</span><span class="due">${e.due ? (e.falta < 0 ? `atrasado ${-e.falta} d` : `próximo ${fmtShort(e.due)}`) : "+ registar"}</span></button>`; }).join("")}</div>
+    <h3 style="font-size:1.05rem">Registos (${regs.length})</h3>
+    ${regs.length ? `<div class="list">${regs.slice(0, 60).map(r => regLine(r, false)).join("")}</div>` : `<div class="card empty">Ainda sem registos neste talhão.</div>`}
+    <div class="formbar">${canAdmin() ? `<button class="btn" data-act="editar-talhao" data-t="${t.id}">Editar talhão</button>` : ""}<button class="btn primary" data-act="feito" data-t="${t.id}">Registar aqui</button></div>
+  `);
+}
+
+function openSettings() {
+  const cfg = JSON.parse(JSON.stringify(S.config));
+  const quem = S.user ? `<div class="card stack"><h3>Sessão</h3><p class="note" style="margin:0">${esc(S.user.email)} · ${S.papel === "admin" ? "responsável" : "membro"}</p><button class="btn small" data-act="sair" style="justify-self:start">Sair</button></div>` : "";
+  const draw = s => {
+    s.innerHTML = `
+    <div class="row" style="justify-content:space-between"><h2>Definições</h2><button class="iconbtn" data-act="fechar" aria-label="Fechar">✕</button></div>
+    ${canAdmin() ? `
+    <div class="field"><span class="lbl">Ações e prazo geral para repetir</span><span class="hint">Em dias. 0 = não avisar. Cada talhão pode ter o seu prazo próprio.</span>
+      <div class="stack">${cfg.acoes.map((a, i) => `<div class="inline" style="grid-template-columns:1fr 110px auto;align-items:center">
+        <input type="text" data-i="${i}" data-f="nome" value="${esc(a.nome)}" aria-label="Nome da ação">
+        <input type="number" data-i="${i}" data-f="intervalo" min="0" inputmode="numeric" value="${+a.intervalo || ""}" placeholder="0" aria-label="Dias para repetir ${esc(a.nome)}">
+        ${["colheita", "poda", "sulfato", "inseticida"].includes(a.id) ? `<span class="dot" style="--c:${acaoCor(a)};margin:0 8px"></span>` : `<button class="iconbtn" data-act="rm-acao" data-i="${i}" aria-label="Remover ${esc(a.nome)}" style="width:36px;height:36px">✕</button>`}</div>`).join("")}</div>
+      <button class="btn small ghost" data-act="add-acao" style="justify-self:start">+ Outra ação (ex.: enxofre, herbicida, adubo)</button></div>
+    <div class="field"><label for="cfg-aviso">Avisar com quantos dias de antecedência</label><input type="number" id="cfg-aviso" min="0" value="${cfg.avisoDias ?? 7}"></div>
+    <div class="formbar"><button class="btn primary" data-act="guardar-cfg">Guardar</button></div>
+    ${S.backend === "fb" ? `<div class="card stack"><h3>Pessoas com acesso</h3><p class="note" style="margin:0">Quem estiver nesta lista entra com esse email (conta Google ou email e palavra-passe). Membros registam ações; responsáveis também gerem talhões e definições.</p>
+      <div class="list">${[...S.membros].sort((x, y) => x.id.localeCompare(y.id)).map(m => `<div class="item" style="cursor:default"><span class="dot" style="--c:${m.papel === "admin" ? "var(--accent)" : "var(--leaf)"}"></span><span class="t"><b>${esc(m.id)}</b><span>${m.papel === "admin" ? "Responsável" : "Membro"}</span></span><button class="btn small ghost" data-act="rm-membro" data-e="${esc(m.id)}">Remover</button></div>`).join("") || `<div class="empty">Ainda ninguém. Adicione o primeiro email abaixo.</div>`}</div>
+      <div class="inline" style="grid-template-columns:1fr auto"><input type="email" id="m-email" placeholder="email@exemplo.com" aria-label="Email a adicionar" inputmode="email"><select id="m-papel" aria-label="Papel"><option value="membro">Membro</option><option value="admin">Responsável</option></select></div>
+      <button class="btn small" data-act="add-membro" style="justify-self:start">Dar acesso</button></div>` : ""}
+    <div class="card stack"><h3>Importar talhões do mapa</h3><p class="note" style="margin:0">Ficheiro KML (Google Earth/My Maps) ou GeoJSON com os limites dos talhões. Talhões com o mesmo nome são atualizados, sem perder registos.</p><label class="btn small" style="justify-self:start">Escolher ficheiro<input type="file" id="imp-file" accept=".kml,.geojson,.json,application/vnd.google-earth.kml+xml,application/geo+json,application/json" hidden></label></div>` : ""}
+    <div class="card stack"><h3>Avisos no telemóvel</h3><p class="note" style="margin:0">A app mostra os prazos no ecrã “Hoje”. Para receber notificações, use “Avisos no calendário”: descarrega um ficheiro com os próximos prazos que o calendário do telemóvel importa e avisa no próprio dia às 9h (e na véspera). Volte a importar depois de novos registos.</p><button class="btn small" data-act="calendario" style="justify-self:start">Avisos no calendário</button></div>
+    <div class="card stack"><h3>Cópia dos dados</h3><p class="note" style="margin:0">${S.backend === "fb" ? "Os dados ficam no servidor da quinta e aparecem a todas as pessoas com acesso. Sem rede, o que registar fica no telemóvel e é enviado quando houver ligação." : "Modo de demonstração: os dados ficam só neste aparelho."}</p><button class="btn small" data-act="exportar" style="justify-self:start">Exportar todos os registos (CSV)</button></div>
+    ${quem}`;
+  };
+  sheet("", s => {
+    draw(s);
+    s.addEventListener("input", e => { const i = e.target.dataset.i; if (i !== undefined) cfg.acoes[+i][e.target.dataset.f] = e.target.dataset.f === "intervalo" ? (+e.target.value || 0) : e.target.value; });
+    s.addEventListener("click", e => {
+      const b = e.target.closest("[data-act]"); if (!b) return;
+      if (b.dataset.act === "add-acao") { e.stopPropagation(); cfg.acoes.push({ id: "a" + uid(), nome: "Nova ação", intervalo: 0 }); draw(s); }
+      if (b.dataset.act === "rm-acao") { e.stopPropagation(); cfg.acoes.splice(+b.dataset.i, 1); draw(s); }
+      if (b.dataset.act === "add-membro") {
+        const em = $("#m-email", s).value.trim().toLowerCase();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { toast("Escreva um email válido."); return; }
+        write("set", "membros", em, { papel: $("#m-papel", s).value, adicionadoPor: S.user?.email || "", criado: Date.now() }); draw(s); toast("Acesso dado a " + em);
+      }
+      if (b.dataset.act === "rm-membro") {
+        if (b.dataset.confirm) { write("delete", "membros", b.dataset.e); draw(s); toast("Acesso removido"); }
+        else { b.dataset.confirm = "1"; b.textContent = "Confirmar"; }
+      }
+      if (b.dataset.act === "guardar-cfg") {
+        e.stopPropagation(); if (blockDemo()) return;
+        cfg.avisoDias = Math.max(0, +$("#cfg-aviso", s).value || 0);
+        cfg.acoes = cfg.acoes.filter(a => a.nome.trim()).map(a => ({ ...a, nome: a.nome.trim() }));
+        write("set", "config", "geral", cfg); closeSheet(); toast("Definições guardadas");
+      }
+    });
+  });
+}
+
+/* ---------- ficheiros ---------- */
+function saveFile(filename, data, label) {
+  const type = filename.endsWith(".ics") ? "text/calendar" : "text/csv";
+  const url = URL.createObjectURL(new Blob([data], { type: type + ";charset=utf-8" }));
+  const a = document.createElement("a"); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000); toast(`${label} descarregado`);
+}
+function exportCSV() {
+  const { registos } = D(); const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const rows = [["Data", "Ação", "Talhão", "Casta", "Tipo", "Peso (kg)", "Produto", "Repetir (dias)", "Notas"]];
+  [...registos].sort((a, b) => a.data.localeCompare(b.data)).forEach(r => { const t = talhaoById(r.talhaoId) || {}; rows.push([r.data, acaoById(r.acao).nome, t.nome, t.casta, TIPOS[t.tipo] || "", r.pesoKg ?? "", r.produto ?? "", r.proxDias ?? "", r.notas ?? ""]); });
+  saveFile(`registos-vinha-${todayISO()}.csv`, "﻿" + rows.map(r => r.map(q).join(";")).join("\r\n"), "CSV");
+}
+function exportICS() {
+  const { talhoes, registos } = D(); const ev = [];
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const icsEsc = s => String(s).replace(/[\\;,]/g, m => "\\" + m);
+  for (const t of talhoes) for (const a of acoes()) {
+    const e = estado(t, a, registos); if (!e.due) continue;
+    const day = e.falta < 0 ? todayISO() : e.due; const d = day.replace(/-/g, "");
+    ev.push(["BEGIN:VEVENT", `UID:vinha-${t.id}-${a.id}@caderno-da-vinha`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${addDays(day, 1).replace(/-/g, "")}`,
+      `SUMMARY:${icsEsc(`${a.nome} – ${t.nome} (${t.casta})`)}`, `DESCRIPTION:${icsEsc(`Último registo: ${fmtDate(e.last.data)}. Prazo: ${fmtDate(e.due)}.`)}`,
+      "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${icsEsc(`${a.nome} – ${t.nome}`)}`, "TRIGGER:PT9H", "END:VALARM",
+      "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${icsEsc(`Amanhã: ${a.nome} – ${t.nome}`)}`, "TRIGGER:-PT15H", "END:VALARM", "END:VEVENT"].join("\r\n"));
+  }
+  if (!ev.length) { toast("Não há prazos marcados para pôr no calendário."); return; }
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Caderno da Vinha//PT", "CALSCALE:GREGORIAN", "X-WR-CALNAME:Vinha – prazos", ...ev, "END:VCALENDAR"].join("\r\n");
+  saveFile(`prazos-vinha-${todayISO()}.ics`, ics, "Calendário");
+}
+
+/* ---------- eventos ---------- */
+document.addEventListener("click", e => {
+  const nav = e.target.closest("nav.bottom [data-go]"); if (nav) { go(nav.dataset.go); return; }
+  if (e.target.closest("#btn-settings")) { openSettings(); return; }
+  const bg = e.target.closest("[data-act='fechar-fundo']"); if (bg && e.target === bg) { closeSheet(); return; }
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const act = b.dataset.act;
+  if (["google", "entrar", "criar-conta", "esqueci", "ja-confirmei", "reenviar", "sair"].includes(act)) { closeSheet(); authAction(act); return; }
+  if (act === "recarregar") { location.reload(); return; }
+  if (act === "add-membro" || act === "rm-membro") return;
+  if (act === "fechar") closeSheet();
+  else if (act === "novo-talhao") openTalhao();
+  else if (act === "ver-talhao") openVerTalhao(b.dataset.t);
+  else if (act === "editar-talhao") openTalhao(S.talhoes.find(t => t.id === b.dataset.t));
+  else if (act === "feito") openRegisto({ talhao: b.dataset.t, acao: b.dataset.a });
+  else if (act === "editar-registo") {
+    if (isDemo()) return blockDemo(); const r = S.registos.find(x => x.id === b.dataset.r); if (!r) return;
+    if (!canAdmin() && r.autor !== S.user?.email?.toLowerCase()) { toast("Só pode alterar os registos que fez."); return; }
+    openRegisto({}, r);
+  }
+  else if (act === "dispensar") { if (blockDemo()) return; if (!canAdmin()) { toast("Peça ao responsável para dispensar este aviso."); return; } const r = S.registos.find(x => x.id === b.dataset.r); if (r) { write("set", "registos", r.id, { ...r, proxDias: 0 }); toast("Aviso dispensado até ao próximo registo"); } }
+  else if (act === "tmodo") { S.talhoesModo = b.dataset.m; lsSet("cv.tmodo", b.dataset.m); render(); }
+  else if (act === "mcor") { S.mapaCor = b.dataset.m; render(); }
+  else if (act === "zoom") zoom(+b.dataset.z);
+  else if (act === "gps") startGps();
+  else if (act === "gps-off") stopGps();
+  else if (act === "modo") { S.res.modo = b.dataset.m; S.res.ancora = todayISO(); render(); }
+  else if (act === "per") { S.res.ancora = shift(S.res.modo, S.res.ancora, +b.dataset.n); render(); }
+  else if (act === "exportar") exportCSV();
+  else if (act === "calendario") exportICS();
+});
+document.addEventListener("change", e => {
+  if (e.target.id === "f-acao") { S.hist.acao = e.target.value; render(); }
+  if (e.target.id === "f-talhao") { S.hist.talhao = e.target.value; render(); }
+  if (e.target.id === "imp-file" && e.target.files[0]) { const f = e.target.files[0]; f.text().then(txt => { closeSheet(); openImport(txt, f.name); }); }
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && $("#layer").innerHTML) closeSheet();
+  if (e.key === "Enter" && (e.target.id === "a-pass" || e.target.id === "a-email")) authAction("entrar");
+});
+// dica do gráfico anual
+document.addEventListener("pointermove", e => {
+  const wrap = $("#yc"); if (!wrap) return; const tip = $(".tip", wrap);
+  const hit = e.target.closest && e.target.closest("[data-tip]");
+  if (!hit || !wrap.contains(hit)) { tip.hidden = true; return; }
+  const { talhoes } = D(); const pesoIds = new Set(acoes().filter(a => a.peso).map(a => a.id));
+  const idx = +hit.dataset.tip; const year = [...new Set(D().registos.filter(r => pesoIds.has(r.acao) && +r.pesoKg > 0).map(r => +r.data.slice(0, 4)))].sort()[idx];
+  const o = { tinto: 0, branco: 0, rose: 0 }; D().registos.forEach(r => { if (pesoIds.has(r.acao) && +r.data.slice(0, 4) === year) { const t = talhoes.find(x => x.id === r.talhaoId); if (t && o[t.tipo] !== undefined) o[t.tipo] += +r.pesoKg || 0; } });
+  tip.innerHTML = `<b>${year}</b> · ${kg(o.tinto + o.branco + o.rose)}<br>${["tinto", "branco", "rose"].map(k => `${TIPOS[k]}: ${kg(o[k])}`).join("<br>")}`;
+  const rb = wrap.getBoundingClientRect(), hb = hit.getBoundingClientRect();
+  tip.style.left = Math.min(Math.max(hb.left + hb.width / 2 - rb.left, 70), rb.width - 70) + "px"; tip.style.top = "40px"; tip.hidden = false;
+});
+
+boot();
+})();
