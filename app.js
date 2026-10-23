@@ -41,7 +41,8 @@ const byNome = (a, b) => a.nome.localeCompare(b.nome, "pt", { numeric: true });
 const castaTxt = t => t.casta || "Casta por definir";
 const TIPOS = { tinto: "Tinto", branco: "Branco", rose: "Rosé" };
 const TIPO_C = { tinto: "var(--t-tinto)", branco: "var(--t-branco)", rose: "var(--t-rose)" };
-const ACAO_C = { colheita: "var(--a-colheita)", poda: "var(--a-poda)", sulfato: "var(--a-sulfato)", inseticida: "var(--a-inseticida)" };
+const ACAO_C = { colheita: "var(--a-colheita)", poda: "var(--a-poda)", herbicida: "var(--a-herbicida)", inseticida: "var(--a-inseticida)", espampa: "var(--a-espampa)", adubacao: "var(--a-adubacao)" };
+const ACOES_BASE = Object.keys(ACAO_C);
 const acaoCor = a => ACAO_C[a.id] || "var(--a-outro)";
 const lsGet = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
@@ -50,8 +51,10 @@ const DEFAULT_CONFIG = {
   acoes: [
     { id: "colheita", nome: "Colheita", intervalo: 0, peso: true },
     { id: "poda", nome: "Poda", intervalo: 365 },
-    { id: "sulfato", nome: "Sulfato", intervalo: 10 },
+    { id: "herbicida", nome: "Herbicida", intervalo: 60 },
     { id: "inseticida", nome: "Inseticida", intervalo: 21 },
+    { id: "espampa", nome: "Espampa", intervalo: 0 },
+    { id: "adubacao", nome: "Adubação", intervalo: 365 },
   ],
   avisoDias: 7,
 };
@@ -99,7 +102,9 @@ function demoData() {
   }
   talhoes.forEach((p, i) => {
     add(p.id, "poda", addDays(t, -330 - i * 9), { proxDias: 365 });
-    add(p.id, "sulfato", addDays(t, -2 - i * 2), { proxDias: 10, produto: "Calda bordalesa" });
+    add(p.id, "herbicida", addDays(t, -50 - i * 3), { proxDias: 60 });
+    add(p.id, "espampa", `${Y}-05-${pad(10 + i * 2)}`, { proxDias: 0 });
+    add(p.id, "adubacao", addDays(t, -350 + i * 5), { proxDias: 365 });
     add(p.id, "inseticida", addDays(t, -8 - i * 4), { proxDias: 21 });
   });
   return { talhoes, registos: regs };
@@ -409,7 +414,7 @@ function vMapa(talhoes, registos) {
     return { t, d, cls, fill, cx, cy };
   });
   let me = "";
-  if (S.gps && !S.gps.erro && !S.gps.aguarda) { const px = X(S.gps.lng), py = Y(S.gps.lat); me = `<circle cx="${px}" cy="${py}" r="${Math.max(S.gps.acc, 2)}" fill="var(--a-sulfato)" fill-opacity=".18" stroke="var(--a-sulfato)" stroke-width="1" vector-effect="non-scaling-stroke"/><circle cx="${px}" cy="${py}" r="${fs * 0.35}" fill="var(--a-sulfato)" stroke="var(--surface)" stroke-width="2" vector-effect="non-scaling-stroke"/>`; }
+  if (S.gps && !S.gps.erro && !S.gps.aguarda) { const px = X(S.gps.lng), py = Y(S.gps.lat); me = `<circle cx="${px}" cy="${py}" r="${Math.max(S.gps.acc, 2)}" fill="var(--a-gps)" fill-opacity=".18" stroke="var(--a-gps)" stroke-width="1" vector-effect="non-scaling-stroke"/><circle cx="${px}" cy="${py}" r="${fs * 0.35}" fill="var(--a-gps)" stroke="var(--surface)" stroke-width="2" vector-effect="non-scaling-stroke"/>`; }
   const scaleM = [10, 20, 50, 100, 200, 500].find(v => v >= MAP.vb[2] / 6) || 500;
   return `<div class="mapbar"><div class="tabs" role="group" aria-label="Cor do mapa"><button data-act="mcor" data-m="tipo" aria-pressed="${S.mapaCor === "tipo"}">Tipo de uva</button><button data-act="mcor" data-m="prazos" aria-pressed="${S.mapaCor === "prazos"}">Prazos</button></div>
     <div class="legend">${S.mapaCor === "tipo" ? Object.keys(TIPOS).map(k => `<span><span class="dot" style="--c:${TIPO_C[k]}"></span>${TIPOS[k]}</span>`).join("") : `<span><span class="dot" style="--c:var(--late)"></span>Atrasado</span><span><span class="dot" style="--c:var(--warn)"></span>Em breve</span><span><span class="dot" style="--c:var(--ok)"></span>Em dia</span>`}</div></div>
@@ -660,7 +665,7 @@ function openRegisto(pre = {}, editing = null) {
       <div class="field"><span class="lbl">${editing ? "Talhão" : "Em que talhões?"}</span>${!editing && talhoes.length > 1 ? `<span class="hint">Pode escolher vários. Fica um registo por talhão.</span>` : ""}
         <div class="pick">${talhoes.map(t => `<label><input type="${editing ? "radio" : "checkbox"}" name="r-t" value="${t.id}" ${sel.has(t.id) ? "checked" : ""}><span><b>${esc(t.nome)}</b><small>${esc(castaTxt(t))} · ${esc(TIPOS[t.tipo] || "")}</small></span>
           ${a.peso ? `<input class="kg num" type="number" inputmode="decimal" min="0" step="any" placeholder="kg" data-kg="${t.id}" aria-label="Peso em kg para ${esc(t.nome)}" value="${editing && r.talhaoId === t.id && r.pesoKg ? r.pesoKg : ""}" ${sel.has(t.id) ? "" : "hidden"}>` : "<span></span>"}</label>`).join("")}</div></div>
-      ${a.peso ? "" : `<div class="field"><label for="r-prod">Produto e dose <span class="note">(opcional)</span></label><input type="text" id="r-prod" value="${esc(r.produto || "")}" placeholder="ex.: calda bordalesa 2%"></div>`}
+      ${a.peso ? "" : `<div class="field"><label for="r-prod">Produto e dose <span class="note">(opcional)</span></label><input type="text" id="r-prod" value="${esc(r.produto || "")}" placeholder="ex.: nome do produto e dose"></div>`}
       <div class="field"><label for="r-prox">Repetir daqui a quantos dias?</label><input type="number" id="r-prox" inputmode="numeric" min="0" value="${prox || ""}" placeholder="0 = não avisar"><span class="hint">Deixe vazio ou 0 se não for para repetir (por exemplo, o último tratamento do ano).</span></div>
       <div class="field"><label for="r-notas">Notas <span class="note">(opcional)</span></label><textarea id="r-notas" placeholder="tempo, praga observada, quem fez…">${esc(r.notas || "")}</textarea></div>
       <p class="err" id="r-err" hidden></p>
@@ -776,7 +781,7 @@ function openSettings() {
       <div class="stack">${cfg.acoes.map((a, i) => `<div class="inline" style="grid-template-columns:1fr 110px auto;align-items:center">
         <input type="text" data-i="${i}" data-f="nome" value="${esc(a.nome)}" aria-label="Nome da ação">
         <input type="number" data-i="${i}" data-f="intervalo" min="0" inputmode="numeric" value="${+a.intervalo || ""}" placeholder="0" aria-label="Dias para repetir ${esc(a.nome)}">
-        ${["colheita", "poda", "sulfato", "inseticida"].includes(a.id) ? `<span class="dot" style="--c:${acaoCor(a)};margin:0 8px"></span>` : `<button class="iconbtn" data-act="rm-acao" data-i="${i}" aria-label="Remover ${esc(a.nome)}" style="width:36px;height:36px">✕</button>`}</div>`).join("")}</div>
+        ${ACOES_BASE.includes(a.id) ? `<span class="dot" style="--c:${acaoCor(a)};margin:0 8px"></span>` : `<button class="iconbtn" data-act="rm-acao" data-i="${i}" aria-label="Remover ${esc(a.nome)}" style="width:36px;height:36px">✕</button>`}</div>`).join("")}</div>
       <button class="btn small ghost" data-act="add-acao" style="justify-self:start">+ Outra ação (ex.: enxofre, herbicida, adubo)</button></div>
     <div class="field"><label for="cfg-aviso">Avisar com quantos dias de antecedência</label><input type="number" id="cfg-aviso" min="0" value="${cfg.avisoDias ?? 7}"></div>
     <div class="formbar"><button class="btn primary" data-act="guardar-cfg">Guardar</button></div>

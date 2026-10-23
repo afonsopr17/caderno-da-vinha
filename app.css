@@ -18,7 +18,10 @@
   /* ações */
   --a-colheita: #6E1E3A;
   --a-poda: #7A5A2E;
-  --a-sulfato: #1F6E9C;      /* calda bordalesa */
+  --a-herbicida: #1F6E9C;
+  --a-espampa: #3F8A3A;
+  --a-adubacao: #7A4E8C;
+  --a-gps: #1F6E9C;
   --a-inseticida: #8A6A00;
   --a-outro: #4D5A49;
   /* tipos de vinho (validados para daltonismo) */
@@ -36,7 +39,7 @@
     --fg: #E9EDE5; --muted: #A2AD9C; --accent: #E58AA6; --accent-fg: #2A0A16; --leaf: #8DBF83;
     --ok: #8DBF83; --warn: #E2B54A; --late: #F2867C;
     --warn-bg: #3A2F12; --late-bg: #3D1C19; --ok-bg: #1F3020;
-    --a-colheita: #E58AA6; --a-poda: #C9A16A; --a-sulfato: #6FB3DD; --a-inseticida: #D9B54A; --a-outro: #A8B5A2;
+    --a-colheita: #E58AA6; --a-poda: #C9A16A; --a-herbicida: #6FB3DD; --a-espampa: #8DCB7F; --a-adubacao: #C39AD6; --a-gps: #6FB3DD; --a-inseticida: #D9B54A; --a-outro: #A8B5A2;
     --t-tinto: #C8506F; --t-branco: #B08A22; --t-rose: #D1688E;
     color-scheme: dark;
   }
@@ -46,7 +49,7 @@
   --fg: #E9EDE5; --muted: #A2AD9C; --accent: #E58AA6; --accent-fg: #2A0A16; --leaf: #8DBF83;
   --ok: #8DBF83; --warn: #E2B54A; --late: #F2867C;
   --warn-bg: #3A2F12; --late-bg: #3D1C19; --ok-bg: #1F3020;
-  --a-colheita: #E58AA6; --a-poda: #C9A16A; --a-sulfato: #6FB3DD; --a-inseticida: #D9B54A; --a-outro: #A8B5A2;
+  --a-colheita: #E58AA6; --a-poda: #C9A16A; --a-herbicida: #6FB3DD; --a-espampa: #8DCB7F; --a-adubacao: #C39AD6; --a-gps: #6FB3DD; --a-inseticida: #D9B54A; --a-outro: #A8B5A2;
   --t-tinto: #C8506F; --t-branco: #B08A22; --t-rose: #D1688E;
   color-scheme: dark;
 }
