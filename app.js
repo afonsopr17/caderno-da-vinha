@@ -57,7 +57,17 @@ const DEFAULT_CONFIG = {
     { id: "adubacao", nome: "Adubação", intervalo: 365 },
   ],
   avisoDias: 7,
+  versao: 2,
 };
+// Definições guardadas antes da versão 2: o sulfato passa a herbicida e entram a espampa e a adubação.
+function migrarConfig(c) {
+  if (!c || !Array.isArray(c.acoes)) return DEFAULT_CONFIG;
+  if ((c.versao || 1) >= DEFAULT_CONFIG.versao) return c;
+  const acoes = c.acoes.filter(a => a.id !== "sulfato");
+  for (const d of DEFAULT_CONFIG.acoes) if (!acoes.some(a => a.id === d.id)) acoes.push({ ...d });
+  const ordem = DEFAULT_CONFIG.acoes.map(a => a.id), pos = a => { const i = ordem.indexOf(a.id); return i < 0 ? 99 : i; };
+  return { ...c, acoes: acoes.sort((x, y) => pos(x) - pos(y)), versao: DEFAULT_CONFIG.versao };
+}
 
 /* ---------- estado ---------- */
 const S = {
@@ -74,7 +84,7 @@ const S = {
   auth: null, user: null, papel: null, membros: [], authErro: "", pendentes: false,
 };
 const cached = lsGet("cv.cache");
-if (cached) { S.talhoes = cached.talhoes || []; S.registos = cached.registos || []; S.config = cached.config || DEFAULT_CONFIG; }
+if (cached) { S.talhoes = cached.talhoes || []; S.registos = cached.registos || []; S.config = migrarConfig(cached.config); }
 const savedView = lsGet("cv.view"); if (savedView) S.view = savedView;
 
 /* ---------- dados de exemplo (só no ecrã, nunca guardados) ---------- */
@@ -145,7 +155,7 @@ window.addEventListener("online", setSync); window.addEventListener("offline", s
 
 function startLocal() {
   S.backend = "local"; S.ready = true; S.auth = "ok";
-  const loc = lsGet("cv.cache"); if (loc) { S.talhoes = loc.talhoes || []; S.registos = loc.registos || []; S.config = loc.config || DEFAULT_CONFIG; }
+  const loc = lsGet("cv.cache"); if (loc) { S.talhoes = loc.talhoes || []; S.registos = loc.registos || []; S.config = migrarConfig(loc.config); }
   setSync(); render();
 }
 async function boot() {
@@ -191,7 +201,7 @@ function startData() {
   const docs = s => s.docs.map(d => ({ ...d.data(), id: d.id }));
   dataUnsubs.push(fs.onSnapshot(fs.collection(db, "talhoes"), s => { S.talhoes = docs(s); done("t"); render(); }, err));
   dataUnsubs.push(fs.onSnapshot(fs.collection(db, "registos"), { includeMetadataChanges: true }, s => { S.registos = docs(s); S.pendentes = s.metadata.hasPendingWrites; setSync(); done("r"); render(); }, err));
-  dataUnsubs.push(fs.onSnapshot(fs.doc(db, "config", "geral"), s => { S.config = s.exists() ? { ...DEFAULT_CONFIG, ...s.data() } : DEFAULT_CONFIG; done("c"); render(); }, err));
+  dataUnsubs.push(fs.onSnapshot(fs.doc(db, "config", "geral"), s => { S.config = s.exists() ? migrarConfig({ ...DEFAULT_CONFIG, versao: 1, ...s.data() }) : DEFAULT_CONFIG; done("c"); render(); }, err));
   if (S.papel === "admin") dataUnsubs.push(fs.onSnapshot(fs.collection(db, "membros"), s => { S.membros = docs(s); render(); }, () => {}));
 }
 
