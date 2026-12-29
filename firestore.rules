@@ -1,0 +1,38 @@
+rules_version = '2';
+
+// Regras de acesso aos dados do Caderno da Vinha.
+// Substitua dono@exemplo.com pelo email do responsável (o mesmo de DONOS em firebase-config.js), em minúsculas.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function entrou() { return request.auth != null && request.auth.token.email_verified == true; }
+    function email() { return request.auth.token.email.lower(); }
+    function dono() { return entrou() && email() in ['dono@exemplo.com']; }
+    function membro() { return entrou() && exists(/databases/$(database)/documents/membros/$(email())); }
+    function responsavel() {
+      return dono() || (membro() && get(/databases/$(database)/documents/membros/$(email())).data.papel == 'admin');
+    }
+    function temAcesso() { return dono() || membro(); }
+
+    // lista de pessoas com acesso: cada pessoa lê a sua entrada; só responsáveis alteram
+    match /membros/{id} {
+      allow read: if responsavel() || (entrou() && id == email());
+      allow write: if responsavel();
+    }
+    // talhões e definições: todos com acesso leem; só responsáveis alteram
+    match /talhoes/{id} {
+      allow read: if temAcesso();
+      allow write: if responsavel();
+    }
+    match /config/{id} {
+      allow read: if temAcesso();
+      allow write: if responsavel();
+    }
+    // registos: todos com acesso leem e criam; cada um altera os seus, responsáveis alteram todos
+    match /registos/{id} {
+      allow read: if temAcesso();
+      allow create: if temAcesso() && request.resource.data.autor == email();
+      allow update: if responsavel() || (temAcesso() && resource.data.autor == email() && request.resource.data.autor == email());
+      allow delete: if responsavel() || (temAcesso() && resource.data.autor == email());
+    }
+  }
+}
