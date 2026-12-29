@@ -243,9 +243,9 @@ async function authAction(act) {
   try {
     if (act === "google") {
       const prov = new au.GoogleAuthProvider();
-      const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-      if (standalone) await au.signInWithRedirect(auth, prov);
-      else { try { await au.signInWithPopup(auth, prov); } catch (e) { if (String(e.code).includes("popup-blocked")) await au.signInWithRedirect(auth, prov); else throw e; } }
+      // Sempre em janela: o login por redirecionamento perde-se nos navegadores que bloqueiam o armazenamento
+      // de terceiros (Chrome no Android, Safari), porque o authDomain (firebaseapp.com) é outro domínio.
+      try { await au.signInWithPopup(auth, prov); } catch (e) { if (String(e.code).includes("popup-blocked")) await au.signInWithRedirect(auth, prov); else throw e; }
     } else if (act === "entrar" || act === "criar-conta" || act === "esqueci") {
       if (!email) { S.authErro = "Escreva o seu email."; render(); return; }
       if (act === "esqueci") { await au.sendPasswordResetEmail(auth, email); toast("Enviámos um email para repor a palavra-passe."); return; }
