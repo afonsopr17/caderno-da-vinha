@@ -158,6 +158,7 @@ function startLocal() {
   const loc = lsGet("cv.cache"); if (loc) { S.talhoes = loc.talhoes || []; S.registos = loc.registos || []; S.config = migrarConfig(loc.config); }
   setSync(); render();
 }
+const APP_VERSAO = "cv-7"; // igual a VERSAO em sw.js
 async function boot() {
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
   const cfg = window.FIREBASE_CONFIG;
@@ -235,7 +236,7 @@ function vAuth() {
     <div class="field"><label for="a-pass">Palavra-passe</label><input type="password" id="a-pass" autocomplete="current-password"></div>
     ${err}
     <div class="row"><button class="btn primary" data-act="entrar" style="flex:1">Entrar</button><button class="btn" data-act="criar-conta" style="flex:1">Criar conta</button></div>
-    <button class="btn small ghost" data-act="esqueci" style="justify-self:center">Esqueci-me da palavra-passe</button></div></section>`;
+    <button class="btn small ghost" data-act="esqueci" style="justify-self:center">Esqueci-me da palavra-passe</button><p class="note" style="margin:0;text-align:center;font-size:.75rem">versão ${APP_VERSAO}</p></div></section>`;
 }
 async function authAction(act) {
   const { au, auth } = fb; S.authErro = "";

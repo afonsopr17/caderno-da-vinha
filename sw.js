@@ -1,6 +1,6 @@
 // Guarda a app no telemóvel para abrir mesmo sem rede na vinha.
 // Mude VERSAO sempre que publicar alterações aos ficheiros abaixo.
-const VERSAO = "cv-6";
+const VERSAO = "cv-7";
 const BASE = ["./", "index.html", "app.css", "app.js", "firebase-config.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
 
 self.addEventListener("install", e => {
@@ -18,7 +18,7 @@ self.addEventListener("fetch", e => {
   const url = new URL(req.url);
   // ficheiros da própria app: rede primeiro (para receber atualizações), cópia guardada se não houver rede
   if (url.origin === location.origin) {
-    e.respondWith(comTempo(fetch(req), 4000).then(res => {
+    e.respondWith(comTempo(fetch(req, { cache: "no-cache" }), 4000).then(res => {
       if (res.ok) { const copia = res.clone(); caches.open(VERSAO).then(c => c.put(req, copia)); }
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match("index.html"))));
