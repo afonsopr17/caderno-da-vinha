@@ -1,8 +1,16 @@
 // Configuração do Firebase (Consola Firebase → Definições do projeto → As suas apps → App Web).
 // Enquanto ficar a null, a app funciona em modo de demonstração, com os dados só no aparelho.
 // Estes valores não são secretos: o acesso aos dados é controlado pelas regras em firestore.rules.
-window.FIREBASE_CONFIG = null;
+window.FIREBASE_CONFIG = {
+  apiKey: "AIzaSyB8Tqf73td6f9gvCxEBFL3UauVqjY0w9l8",
+  authDomain: "caderno-da-vinha.firebaseapp.com",
+  projectId: "caderno-da-vinha",
+  storageBucket: "caderno-da-vinha.firebasestorage.app",
+  messagingSenderId: "613659607261",
+  appId: "1:613659607261:web:29047662ad7dbc129f1b34"
+};
 
 // Emails dos responsáveis da quinta. Têm acesso total e podem dar acesso a outras pessoas.
-// Têm de ser os mesmos que estão em firestore.rules.
+// Fica vazio de propósito: o repositório é público. O primeiro responsável é criado
+// à mão na consola do Firebase (Firestore → coleção "membros", documento com o email, papel = "admin").
 window.DONOS = [];

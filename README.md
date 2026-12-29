@@ -34,10 +34,11 @@ Cada pessoa entra com a sua conta Google ou com email e palavra-passe. Só entra
 
 1. Em [console.firebase.google.com](https://console.firebase.google.com), crie um projeto (o Google Analytics não é preciso).
 2. **Definições do projeto → As suas apps → Web (`</>`)**: registe a app e copie o objeto `firebaseConfig` para `firebase-config.js` (`window.FIREBASE_CONFIG = { ... }`).
-3. Em `firebase-config.js`, ponha o seu email em `window.DONOS = ["o.seu.email@gmail.com"]`.
+3. Deixe `window.DONOS = []` vazio: o repositório é público e o email do responsável não deve ficar no código (ver passo 7).
 4. **Authentication → Sign-in method**: ative **Google** e **Email/palavra-passe**. Em **Settings → Authorized domains**, adicione `afonsopr17.github.io`.
 5. **Firestore Database → Criar base de dados**, em modo de produção, localização `eur3 (europe)`.
-6. **Firestore → Regras**: cole o conteúdo de `firestore.rules`, troque `dono@exemplo.com` pelo seu email (em minúsculas) e publique.
+6. **Firestore → Regras**: cole o conteúdo de `firestore.rules` e publique.
+7. **Firestore → Dados → Iniciar coleção** `membros`: documento com o ID igual ao email do responsável (em minúsculas) e um campo `papel` (string) com o valor `admin`.
 
 Os valores de `firebase-config.js` não são secretos. Quem protege os dados são as regras do passo 6.
 
