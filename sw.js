@@ -1,6 +1,6 @@
 // Guarda a app no telemóvel para abrir mesmo sem rede na vinha.
 // Mude VERSAO sempre que publicar alterações aos ficheiros abaixo.
-const VERSAO = "cv-3";
+const VERSAO = "cv-4";
 const BASE = ["./", "index.html", "app.css", "app.js", "firebase-config.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
 
 self.addEventListener("install", e => {
