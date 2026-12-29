@@ -298,6 +298,7 @@ function render() {
   const gate = S.backend === "fb" && S.auth !== "ok";
   document.body.classList.toggle("gate", gate);
   $("#main").innerHTML = gate ? vAuth() : (VIEWS[S.view] || vHoje)();
+  if ($("#map svg")) mapLabels();
 }
 function demoBanner() {
   if (!isDemo()) return "";
@@ -412,7 +413,7 @@ function vMapa(talhoes, registos) {
   const X = x => (x - minX) * kx, Y = y => (maxY - y) * ky;
   const W = X(maxX), H = Y(minY), m = Math.max(W, H) * 0.06;
   MAP.full = [-m, -m, W + 2 * m, H + 2 * m]; MAP.proj = { X, Y };
-  if (!MAP.vb || MAP.key !== geo.length) { MAP.vb = MAP.full.slice(); MAP.key = geo.length; }
+  if (!MAP.vb || MAP.key !== geo.length) { MAP.vb = MAP.full.slice(); MAP.key = geo.length; MAP.abrir = true; }
   const fs = Math.max(W, H) / 38;
   const here = hereTalhao();
   const polys = geo.map(({ t, g }) => {
@@ -420,9 +421,13 @@ function vMapa(talhoes, registos) {
     if (here && here.t.id === t.id) cls += " here";
     const fill = S.mapaCor === "prazos" ? (cls.includes("late") ? "var(--late)" : cls.includes("soon") ? "var(--warn)" : "var(--ok)") : (TIPO_C[t.tipo] || "var(--a-outro)");
     const d = "M" + g.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join("L") + "Z";
-    const [cx, cy] = labelPt(g.map(([x, y]) => [X(x), Y(y)]));
-    return { t, d, cls, fill, cx, cy };
+    const P = g.map(([x, y]) => [X(x), Y(y)]);
+    const [cx, cy] = labelPt(P);
+    const bw = Math.max(...P.map(q => q[0])) - Math.min(...P.map(q => q[0])), bh = Math.max(...P.map(q => q[1])) - Math.min(...P.map(q => q[1]));
+    return { t, d, cls, fill, cx, cy, bw, bh };
   });
+  MAP.zonas = zonas(polys);
+  if (MAP.abrir) { MAP.abrir = false; if (MAP.zonas.length > 1) MAP.vb = [...MAP.zonas].sort((x, y) => y.n - x.n)[0].vb.slice(); } // abre na zona com mais talhões
   let me = "";
   if (S.gps && !S.gps.erro && !S.gps.aguarda) { const px = X(S.gps.lng), py = Y(S.gps.lat); me = `<circle cx="${px}" cy="${py}" r="${Math.max(S.gps.acc, 2)}" fill="var(--a-gps)" fill-opacity=".18" stroke="var(--a-gps)" stroke-width="1" vector-effect="non-scaling-stroke"/><circle cx="${px}" cy="${py}" r="${fs * 0.35}" fill="var(--a-gps)" stroke="var(--surface)" stroke-width="2" vector-effect="non-scaling-stroke"/>`; }
   const scaleM = [10, 20, 50, 100, 200, 500].find(v => v >= MAP.vb[2] / 6) || 500;
@@ -431,9 +436,10 @@ function vMapa(talhoes, registos) {
     ${gpsBox()}
     <div class="map" id="map"><svg viewBox="${MAP.vb.join(" ")}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Mapa dos talhões">
       ${polys.map(p => `<path class="plotpoly ${p.cls}" d="${p.d}" fill="${p.fill}" data-act="ver-talhao" data-t="${p.t.id}"><title>${esc(p.t.nome)} · ${esc(castaTxt(p.t))}</title></path>`).join("")}
-      ${polys.map(p => `<text x="${p.cx.toFixed(1)}" y="${p.cy.toFixed(1)}" font-size="${fs.toFixed(1)}">${esc(p.t.nome.replace(/^Talh[aã]o\s*/i, ""))}</text>`).join("")}
+      ${[...polys].sort((a, b) => b.bw * b.bh - a.bw * a.bh).map(p => `<text x="${p.cx.toFixed(1)}" y="${p.cy.toFixed(1)}" data-bw="${p.bw.toFixed(1)}" data-bh="${p.bh.toFixed(1)}" visibility="hidden">${esc(p.t.nome.replace(/^Talh[aã]o\s*/i, ""))}</text>`).join("")}
       ${me}
     </svg><span class="north">N ↑</span><span class="scale" id="map-scale">quadro ≈ ${nf.format(MAP.vb[2])} m de largura</span>
+    ${MAP.zonas.length > 1 ? `<div class="zonas">${MAP.zonas.map((z, i) => `<button class="btn small" data-act="zona" data-i="${i}">${esc(z.nome)}</button>`).join("")}</div>` : ""}
     <div class="zoom"><button data-act="zoom" data-z="0.6" aria-label="Aproximar">+</button><button data-act="zoom" data-z="1.6" aria-label="Afastar">−</button><button data-act="zoom" data-z="0" aria-label="Ver tudo" style="font-size:.8rem">⤢</button></div></div>
     <p class="note" style="margin:0">Toque num talhão para ver o histórico e registar. Arraste para mover o mapa.</p>`;
 }
@@ -446,7 +452,40 @@ function labelPt(P) { // centroide; se cair fora, meio do troço horizontal mais
   for (let i = 0; i + 1 < xs.length; i += 2) if (!best || xs[i + 1] - xs[i] > best[1] - best[0]) best = [xs[i], xs[i + 1]];
   return best && !(cx > best[0] && cx < best[1] && inPoly([cx, cy], P)) ? [(best[0] + best[1]) / 2, cy] : [cx, cy];
 }
-function setVB(vb) { MAP.vb = vb; const svg = $("#map svg"); if (svg) svg.setAttribute("viewBox", vb.join(" ")); const sc = $("#map-scale"); if (sc) sc.textContent = `quadro ≈ ${nf.format(vb[2])} m de largura`; }
+function zonas(polys) { // agrupa talhões a menos de 2 km uns dos outros; nome = local mais frequente
+  const grupos = [];
+  polys.forEach(p => {
+    const perto = grupos.filter(g => g.some(q => Math.hypot(q.cx - p.cx, q.cy - p.cy) < 2000));
+    const novo = [p, ...perto.flat()];
+    perto.forEach(g => grupos.splice(grupos.indexOf(g), 1)); grupos.push(novo);
+  });
+  return grupos.map(g => {
+    const conta = new Map();
+    g.forEach(p => { const n = p.t.nome.replace(/^Talh[aã]o\s*/i, "").replace(/^\d+\s*/, "").split("/")[0].trim() || p.t.nome; conta.set(n, (conta.get(n) || 0) + 1); });
+    const nome = [...conta].sort((a, b) => b[1] - a[1])[0][0];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    g.forEach(p => { x0 = Math.min(x0, p.cx - p.bw / 2); x1 = Math.max(x1, p.cx + p.bw / 2); y0 = Math.min(y0, p.cy - p.bh / 2); y1 = Math.max(y1, p.cy + p.bh / 2); });
+    const m = Math.max(x1 - x0, y1 - y0) * 0.08 + 20;
+    return { nome, n: g.length, vb: [x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m], cx: (x0 + x1) / 2 };
+  }).sort((a, b) => a.cx - b.cx);
+}
+function mapLabels() { // nomes sempre com o mesmo tamanho no ecrã; só aparecem se couberem sem se sobreporem
+  const svg = $("#map svg"); if (!svg) return;
+  const r = svg.getBoundingClientRect(); if (!r.width) return;
+  const [vx, vy, vw, vh] = MAP.vb, s = Math.max(vw / r.width, vh / r.height); // unidades do mapa por píxel
+  const px = 12, usados = [];
+  svg.querySelectorAll("text").forEach(t => {
+    t.setAttribute("font-size", (px * s).toFixed(2));
+    const x = +t.getAttribute("x"), y = +t.getAttribute("y"), w = t.textContent.length * px * 0.62 * s, h = px * 1.3 * s;
+    const caixa = [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
+    const dentro = caixa[2] > vx && caixa[0] < vx + vw && caixa[3] > vy && caixa[1] < vy + vh;
+    const grande = +t.dataset.bw / s >= 28 && +t.dataset.bh / s >= 14;
+    const livre = !usados.some(u => caixa[0] < u[2] && caixa[2] > u[0] && caixa[1] < u[3] && caixa[3] > u[1]);
+    const ver = dentro && grande && livre; if (ver) usados.push(caixa);
+    t.setAttribute("visibility", ver ? "visible" : "hidden");
+  });
+}
+function setVB(vb) { MAP.vb = vb; const svg = $("#map svg"); if (svg) svg.setAttribute("viewBox", vb.join(" ")); mapLabels(); const sc = $("#map-scale"); if (sc) sc.textContent = `quadro ≈ ${nf.format(vb[2])} m de largura`; }
 function zoom(f, cx, cy) {
   if (!f) return setVB(MAP.full.slice());
   const [x, y, w, h] = MAP.vb; cx = cx ?? x + w / 2; cy = cy ?? y + h / 2;
@@ -884,6 +923,7 @@ document.addEventListener("click", e => {
   else if (act === "tmodo") { S.talhoesModo = b.dataset.m; lsSet("cv.tmodo", b.dataset.m); render(); }
   else if (act === "mcor") { S.mapaCor = b.dataset.m; render(); }
   else if (act === "zoom") zoom(+b.dataset.z);
+  else if (act === "zona") setVB(MAP.zonas[+b.dataset.i].vb.slice());
   else if (act === "gps") startGps();
   else if (act === "gps-off") stopGps();
   else if (act === "modo") { S.res.modo = b.dataset.m; S.res.ancora = todayISO(); render(); }
