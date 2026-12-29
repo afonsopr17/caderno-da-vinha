@@ -217,6 +217,8 @@ th { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color:
 .map .plotpoly.soon { stroke: var(--warn); stroke-width: 3; }
 .map .plotpoly.here { stroke: var(--fg); stroke-width: 4; fill-opacity: .95; }
 .map text { font-family: var(--f-body); font-weight: 700; fill: var(--fg); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; pointer-events: none; text-anchor: middle; dominant-baseline: central; }
+.map .zonas { position: absolute; left: 50px; top: 8px; right: 60px; display: flex; gap: 6px; flex-wrap: wrap; }
+.map .zonas .btn { background: var(--surface); }
 .map .zoom { position: absolute; right: 10px; top: 10px; display: grid; gap: 6px; }
 .map .zoom button { width: 40px; height: 40px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 1.2rem; font-weight: 700; cursor: pointer; }
 .map .north { position: absolute; left: 10px; top: 10px; font-size: .75rem; font-weight: 700; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
