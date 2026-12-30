@@ -256,6 +256,7 @@ body { margin: 0; }
 [hidden] { display: none !important; }
 img { max-width: 100%; }
 body.gate nav.bottom, body.gate #btn-settings { display: none; }
+body.leitor nav.bottom button[data-go="registar"] { visibility: hidden; pointer-events: none; }
 body.gate main { padding-bottom: 32px; }
 .auth { max-width: 420px; margin: 4vh auto 0; }
 .auth h2 { font-size: 1.5rem; }

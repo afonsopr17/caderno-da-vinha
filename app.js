@@ -129,6 +129,11 @@ let DEMO = demoData();
 const FB_VER = "10.12.2";
 let fb = null;
 const canAdmin = () => S.backend !== "fb" || S.papel === "admin";
+// papel "leitor": entra e vê tudo, mas não regista nem altera nada
+const canWrite = () => S.backend !== "fb" || S.papel !== "leitor";
+const PAPEIS = { admin: "Responsável", membro: "Membro", leitor: "Só ver" };
+const papelTxt = p => PAPEIS[p] || PAPEIS.membro;
+const SO_VER = "Tem acesso só para ver. Peça ao responsável se precisar de registar.";
 function persistLocal() { if (S.backend !== "fb") lsSet("cv.cache", { talhoes: S.talhoes, registos: S.registos, config: S.config }); }
 
 function write(op, col, id, data) {
@@ -158,7 +163,7 @@ function startLocal() {
   const loc = lsGet("cv.cache"); if (loc) { S.talhoes = loc.talhoes || []; S.registos = loc.registos || []; S.config = migrarConfig(loc.config); }
   setSync(); render();
 }
-const APP_VERSAO = "cv-10"; // igual a VERSAO em sw.js
+const APP_VERSAO = "cv-11"; // igual a VERSAO em sw.js
 async function boot() {
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").then(() => { if (notifLigado()) pedirVerificacao(false); }).catch(() => {});
   const cfg = window.FIREBASE_CONFIG;
@@ -298,6 +303,7 @@ function render() {
   document.querySelectorAll("nav.bottom button[data-go]").forEach(b => { if (b.dataset.go === S.view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   const gate = S.backend === "fb" && S.auth !== "ok";
   document.body.classList.toggle("gate", gate);
+  document.body.classList.toggle("leitor", !canWrite());
   $("#main").innerHTML = gate ? vAuth() : (VIEWS[S.view] || vHoje)();
   if ($("#map svg")) mapLabels();
   guardarAvisos();
@@ -324,7 +330,7 @@ function vHoje() {
       <div class="alert ${e.cls}">
         <div class="badge num">${e.falta < 0 ? `${-e.falta} dia${e.falta < -1 ? "s" : ""}<br>atrasado` : e.falta === 0 ? "hoje" : `em ${e.falta} dia${e.falta > 1 ? "s" : ""}`}</div>
         <div class="what"><b><span class="dot" style="--c:${acaoCor(a)};display:inline-block;margin-right:6px"></span>${esc(a.nome)} · ${esc(t.nome)}</b><span>${esc(castaTxt(t))} · último ${esc(fmtShort(e.last.data))} · prazo ${esc(fmtShort(e.due))}</span></div>
-        <div class="acts"><button class="btn small primary" data-act="feito" data-t="${t.id}" data-a="${a.id}">Feito hoje</button><button class="btn small ghost" data-act="dispensar" data-r="${e.last.id}" title="Não repetir esta ação">Dispensar</button></div>
+        ${canWrite() ? `<div class="acts"><button class="btn small primary" data-act="feito" data-t="${t.id}" data-a="${a.id}">Feito hoje</button><button class="btn small ghost" data-act="dispensar" data-r="${e.last.id}" title="Não repetir esta ação">Dispensar</button></div>` : ""}
       </div>`).join("")}</div>` : ""}
     <div class="view-head"><h2 style="font-size:1.25rem">Última vez em cada talhão</h2></div>
     ${talhoes.length ? `<div class="plots">${[...talhoes].sort(byNome).map(t => plotCard(t, registos)).join("")}</div>` : (S.ready ? "" : "")}
@@ -337,7 +343,7 @@ function plotCard(t, registos) {
       <button class="last ${e.cls}" data-act="feito" data-t="${t.id}" data-a="${a.id}" aria-label="Registar ${esc(a.nome)} em ${esc(t.nome)}">
         <span class="lab"><span class="dot" style="--c:${acaoCor(a)}"></span>${esc(a.nome)}</span>
         <span class="val">${e.last ? esc(ago(e.since)) : "sem registo"}</span>
-        <span class="due">${e.due ? (e.falta < 0 ? `atrasado ${-e.falta} d` : e.falta === 0 ? "é hoje" : `próximo em ${e.falta} d`) : e.last ? esc(fmtDate(e.last.data)) : "toque para registar"}</span>
+        <span class="due">${e.due ? (e.falta < 0 ? `atrasado ${-e.falta} d` : e.falta === 0 ? "é hoje" : `próximo em ${e.falta} d`) : e.last ? esc(fmtDate(e.last.data)) : canWrite() ? "toque para registar" : "—"}</span>
       </button>`; }).join("")}</div>
   </article>`;
 }
@@ -404,7 +410,7 @@ function gpsBox() {
   if (g.aguarda) return `<div class="card gpsbox"><p>A procurar sinal de GPS…</p></div>`;
   const h = hereTalhao();
   return `<div class="card gpsbox"><p>${h ? `<b>${h.dentro ? "Está no" : "Está junto ao"} ${esc(h.t.nome)}</b><br><span class="note">${esc(castaTxt(h.t))} · ${esc(TIPOS[h.t.tipo] || "")} · precisão ±${Math.round(g.acc)} m</span>` : `<b>Não está dentro de nenhum talhão.</b><br><span class="note">Precisão ±${Math.round(g.acc)} m</span>`}</p>
-    ${h ? `<button class="btn primary" data-act="feito" data-t="${h.t.id}">Registar aqui</button>` : ""}<button class="btn ghost small" data-act="gps-off">Parar</button></div>`;
+    ${h && canWrite() ? `<button class="btn primary" data-act="feito" data-t="${h.t.id}">Registar aqui</button>` : ""}<button class="btn ghost small" data-act="gps-off">Parar</button></div>`;
 }
 function vMapa(talhoes, registos) {
   const geo = talhoes.map(t => ({ t, g: parseGeo(t.geo) })).filter(x => x.g.length > 2);
@@ -700,6 +706,7 @@ function blockDemo() {
 }
 
 function openRegisto(pre = {}, editing = null) {
+  if (!canWrite()) { toast(SO_VER); return; }
   if (blockDemo()) return;
   const r = editing || {};
   let acaoId = r.acao || pre.acao || acoes()[0].id;
@@ -814,16 +821,16 @@ function openVerTalhao(id) {
   sheet(`
     <div class="row" style="justify-content:space-between;align-items:start"><div><h2>${esc(t.nome)}</h2><p class="lede" style="margin:2px 0 0">${esc(castaTxt(t))}${t.area ? ` · ${nf1.format(t.area)} ha` : ""}</p></div><div class="row">${tipoTag(t)}<button class="iconbtn" data-act="fechar" aria-label="Fechar">✕</button></div></div>
     ${anos.length ? `<div class="kpis">${anos.map(y => `<div class="kpi"><div class="k">Colheita ${y}</div><div class="v num" style="font-size:1.3rem">${kg(porAno[y])}</div>${t.area ? `<span class="d">${nf.format(porAno[y] / t.area)} kg/ha</span>` : ""}</div>`).join("")}</div>` : ""}
-    <div class="lastgrid card" style="padding:0">${acoes().map(a => { const e = estado(t, a, registos); return `<button class="last ${e.cls}" data-act="feito" data-t="${t.id}" data-a="${a.id}"><span class="lab"><span class="dot" style="--c:${acaoCor(a)}"></span>${esc(a.nome)}</span><span class="val">${e.last ? esc(fmtDate(e.last.data)) : "sem registo"}</span><span class="due">${e.due ? (e.falta < 0 ? `atrasado ${-e.falta} d` : `próximo ${fmtShort(e.due)}`) : "+ registar"}</span></button>`; }).join("")}</div>
+    <div class="lastgrid card" style="padding:0">${acoes().map(a => { const e = estado(t, a, registos); return `<button class="last ${e.cls}" data-act="feito" data-t="${t.id}" data-a="${a.id}"><span class="lab"><span class="dot" style="--c:${acaoCor(a)}"></span>${esc(a.nome)}</span><span class="val">${e.last ? esc(fmtDate(e.last.data)) : "sem registo"}</span><span class="due">${e.due ? (e.falta < 0 ? `atrasado ${-e.falta} d` : `próximo ${fmtShort(e.due)}`) : canWrite() ? "+ registar" : "—"}</span></button>`; }).join("")}</div>
     <h3 style="font-size:1.05rem">Registos (${regs.length})</h3>
     ${regs.length ? `<div class="list">${regs.slice(0, 60).map(r => regLine(r, false)).join("")}</div>` : `<div class="card empty">Ainda sem registos neste talhão.</div>`}
-    <div class="formbar">${canAdmin() ? `<button class="btn" data-act="editar-talhao" data-t="${t.id}">Editar talhão</button>` : ""}<button class="btn primary" data-act="feito" data-t="${t.id}">Registar aqui</button></div>
+    <div class="formbar">${canAdmin() ? `<button class="btn" data-act="editar-talhao" data-t="${t.id}">Editar talhão</button>` : ""}${canWrite() ? `<button class="btn primary" data-act="feito" data-t="${t.id}">Registar aqui</button>` : ""}</div>
   `);
 }
 
 function openSettings() {
   const cfg = JSON.parse(JSON.stringify(S.config));
-  const quem = S.user ? `<div class="card stack"><h3>Sessão</h3><p class="note" style="margin:0">${esc(S.user.email)} · ${S.papel === "admin" ? "responsável" : "membro"}</p><button class="btn small" data-act="sair" style="justify-self:start">Sair</button></div>` : "";
+  const quem = S.user ? `<div class="card stack"><h3>Sessão</h3><p class="note" style="margin:0">${esc(S.user.email)} · ${papelTxt(S.papel).toLowerCase()}</p><button class="btn small" data-act="sair" style="justify-self:start">Sair</button></div>` : "";
   const draw = s => {
     s.innerHTML = `
     <div class="row" style="justify-content:space-between"><h2>Definições</h2><button class="iconbtn" data-act="fechar" aria-label="Fechar">✕</button></div>
@@ -836,9 +843,9 @@ function openSettings() {
       <button class="btn small ghost" data-act="add-acao" style="justify-self:start">+ Outra ação (ex.: enxofre, herbicida, adubo)</button></div>
     <div class="field"><label for="cfg-aviso">Avisar com quantos dias de antecedência</label><input type="number" id="cfg-aviso" min="0" value="${cfg.avisoDias ?? 7}"></div>
     <div class="formbar"><button class="btn primary" data-act="guardar-cfg">Guardar</button></div>
-    ${S.backend === "fb" ? `<div class="card stack"><h3>Pessoas com acesso</h3><p class="note" style="margin:0">Quem estiver nesta lista entra com esse email (conta Google ou email e palavra-passe). Membros registam ações; responsáveis também gerem talhões e definições.</p>
-      <div class="list">${[...S.membros].sort((x, y) => x.id.localeCompare(y.id)).map(m => `<div class="item" style="cursor:default"><span class="dot" style="--c:${m.papel === "admin" ? "var(--accent)" : "var(--leaf)"}"></span><span class="t"><b>${esc(m.id)}</b><span>${m.papel === "admin" ? "Responsável" : "Membro"}</span></span><button class="btn small ghost" data-act="rm-membro" data-e="${esc(m.id)}">Remover</button></div>`).join("") || `<div class="empty">Ainda ninguém. Adicione o primeiro email abaixo.</div>`}</div>
-      <div class="inline" style="grid-template-columns:1fr auto"><input type="email" id="m-email" placeholder="email@exemplo.com" aria-label="Email a adicionar" inputmode="email"><select id="m-papel" aria-label="Papel"><option value="membro">Membro</option><option value="admin">Responsável</option></select></div>
+    ${S.backend === "fb" ? `<div class="card stack"><h3>Pessoas com acesso</h3><p class="note" style="margin:0">Quem estiver nesta lista entra com esse email (conta Google ou email e palavra-passe). Membros registam ações; quem tem “Só ver” vê tudo mas não altera nada; responsáveis também gerem talhões e definições. Para mudar o papel de alguém, dê acesso outra vez ao mesmo email com o papel novo.</p>
+      <div class="list">${[...S.membros].sort((x, y) => x.id.localeCompare(y.id)).map(m => `<div class="item" style="cursor:default"><span class="dot" style="--c:${m.papel === "admin" ? "var(--accent)" : m.papel === "leitor" ? "var(--muted)" : "var(--leaf)"}"></span><span class="t"><b>${esc(m.id)}</b><span>${esc(papelTxt(m.papel))}</span></span><button class="btn small ghost" data-act="rm-membro" data-e="${esc(m.id)}">Remover</button></div>`).join("") || `<div class="empty">Ainda ninguém. Adicione o primeiro email abaixo.</div>`}</div>
+      <div class="inline" style="grid-template-columns:1fr auto"><input type="email" id="m-email" placeholder="email@exemplo.com" aria-label="Email a adicionar" inputmode="email"><select id="m-papel" aria-label="Papel"><option value="membro">Membro</option><option value="leitor">Só ver</option><option value="admin">Responsável</option></select></div>
       <button class="btn small" data-act="add-membro" style="justify-self:start">Dar acesso</button></div>` : ""}
     <div class="card stack"><h3>Importar talhões do mapa</h3><p class="note" style="margin:0">Ficheiro KML (Google Earth/My Maps) ou GeoJSON com os limites dos talhões. Talhões com o mesmo nome são atualizados, sem perder registos.</p><label class="btn small" style="justify-self:start">Escolher ficheiro<input type="file" id="imp-file" accept=".kml,.geojson,.json,application/vnd.google-earth.kml+xml,application/geo+json,application/json" hidden></label></div>` : ""}
     <div class="card stack"><div class="row" style="justify-content:space-between;align-items:center;gap:12px"><h3><label for="cfg-notif">Notificações dos prazos</label></h3>
@@ -973,11 +980,12 @@ document.addEventListener("click", e => {
   else if (act === "editar-talhao") openTalhao(S.talhoes.find(t => t.id === b.dataset.t));
   else if (act === "feito") openRegisto({ talhao: b.dataset.t, acao: b.dataset.a });
   else if (act === "editar-registo") {
+    if (!canWrite()) { toast(SO_VER); return; }
     if (isDemo()) return blockDemo(); const r = S.registos.find(x => x.id === b.dataset.r); if (!r) return;
     if (!canAdmin() && r.autor !== S.user?.email?.toLowerCase()) { toast("Só pode alterar os registos que fez."); return; }
     openRegisto({}, r);
   }
-  else if (act === "dispensar") { if (blockDemo()) return; if (!canAdmin()) { toast("Peça ao responsável para dispensar este aviso."); return; } const r = S.registos.find(x => x.id === b.dataset.r); if (r) { write("set", "registos", r.id, { ...r, proxDias: 0 }); toast("Aviso dispensado até ao próximo registo"); } }
+  else if (act === "dispensar") { if (!canWrite()) { toast(SO_VER); return; } if (blockDemo()) return; if (!canAdmin()) { toast("Peça ao responsável para dispensar este aviso."); return; } const r = S.registos.find(x => x.id === b.dataset.r); if (r) { write("set", "registos", r.id, { ...r, proxDias: 0 }); toast("Aviso dispensado até ao próximo registo"); } }
   else if (act === "tmodo") { S.talhoesModo = b.dataset.m; lsSet("cv.tmodo", b.dataset.m); render(); }
   else if (act === "mcor") { S.mapaCor = b.dataset.m; render(); }
   else if (act === "zoom") zoom(+b.dataset.z);
