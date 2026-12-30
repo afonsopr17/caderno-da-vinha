@@ -173,7 +173,7 @@ function startLocal() {
   const loc = lsGet("cv.cache"); if (loc) { S.talhoes = loc.talhoes || []; S.registos = loc.registos || []; S.config = migrarConfig(loc.config); }
   setSync(); render();
 }
-const APP_VERSAO = "cv-14"; // igual a VERSAO em sw.js
+const APP_VERSAO = "cv-15"; // igual a VERSAO em sw.js
 async function boot() {
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").then(() => { if (notifLigado()) pedirVerificacao(false); }).catch(() => {});
   const cfg = window.FIREBASE_CONFIG;
@@ -197,7 +197,7 @@ let userUnsub = null, dataUnsubs = null;
 function stopData() { (dataUnsubs || []).forEach(f => f()); dataUnsubs = null; S.ready = false; }
 function onUser(u) {
   userUnsub && userUnsub(); userUnsub = null; stopData();
-  S.user = u; S.papel = null;
+  S.user = u; S.papel = null; S.conviteErro = "";
   if (!u) { S.auth = "login"; render(); return; }
   if (!u.emailVerified) { S.auth = "verificar"; render(); return; }
   const email = u.email.toLowerCase();
@@ -206,8 +206,8 @@ function onUser(u) {
   userUnsub = fs.onSnapshot(fs.doc(db, "membros", email), { includeMetadataChanges: true }, snap => {
     S.papel = dono ? "admin" : snap.exists() ? (snap.data().papel || "membro") : null;
     if (S.papel) { if (conviteCod()) localStorage.removeItem("cv.convite"); S.conviteErro = ""; }
-    else if (conviteCod() && !snap.metadata.fromCache) entrarComConvite(email); // só com a resposta do servidor
-    if (!S.papel && conviteCod()) { S.auth = "sem-acesso"; stopData(); render(); return; }
+    else if (conviteCod() && !S.conviteErro && !snap.metadata.fromCache) entrarComConvite(email); // só com a resposta do servidor
+    if (!S.papel && conviteCod() && !S.conviteErro) { S.auth = "sem-acesso"; stopData(); render(); return; }
     if (!S.papel) { S.auth = "sem-acesso"; stopData(); } else { S.auth = "ok"; startData(); }
     render();
   }, () => { S.papel = dono ? "admin" : null; S.auth = S.papel ? "ok" : "sem-acesso"; if (S.papel) startData(); render(); });
@@ -218,8 +218,8 @@ function entrarComConvite(email) {
   const { fs, db } = fb, convite = conviteCod();
   fs.setDoc(fs.doc(db, "membros", email), { papel: "leitor", convite, criado: Date.now() })
     .catch(e => {
-      localStorage.removeItem("cv.convite");
-      S.conviteErro = e && e.code === "permission-denied" ? "Este link de convite já não está ativo, ou o acesso desta conta foi retirado." : "Não foi possível usar o link de convite. Volte a abri-lo com rede.";
+      // o código fica guardado: "Tentar de novo" (ou voltar a abrir a app) volta a tentar
+      S.conviteErro = e && e.code === "permission-denied" ? "O link de convite não deixou entrar: pode estar desligado, ou o acesso desta conta foi retirado. Peça a quem lho mandou para confirmar." : "Não foi possível usar o link de convite. Volte a abri-lo com rede.";
       render();
     })
     .finally(() => { conviteAJuntar = false; });
@@ -263,7 +263,7 @@ function vAuth() {
     <button class="btn primary" data-act="ja-confirmei">Já confirmei</button><div class="row"><button class="btn small ghost" data-act="reenviar">Reenviar email</button><button class="btn small ghost" data-act="sair">Sair</button></div></div></section>`;
   if (S.auth === "sem-acesso" && conviteCod()) return `<section class="view auth"><div class="card empty">A usar o convite…</div></section>`;
   if (S.auth === "sem-acesso") return `<section class="view auth"><div class="card stack">${logo}<h2>Ainda sem acesso</h2>
-    ${S.conviteErro ? `<p class="err">${esc(S.conviteErro)}</p>` : ""}
+    ${S.conviteErro ? `<p class="err">${esc(S.conviteErro)}</p><button class="btn small" data-act="convite-repetir" style="justify-self:start">Tentar de novo</button>` : ""}
     <p style="margin:0">A conta <b>${esc(S.user.email)}</b> ainda não foi autorizada. Peça ao responsável da quinta para a adicionar em Definições → Pessoas com acesso.</p>
     <button class="btn small ghost" data-act="sair" style="justify-self:start">Entrar com outra conta</button></div></section>`;
   return `<section class="view auth"><div class="card stack">${logo}<div style="text-align:center"><h2>Caderno da Portelada</h2><p class="lede">Quinta da Portelada</p></div>
@@ -1069,6 +1069,7 @@ document.addEventListener("click", e => {
   const act = b.dataset.act;
   if (["google", "entrar", "criar-conta", "esqueci", "ja-confirmei", "reenviar", "sair"].includes(act)) { closeSheet(); authAction(act); return; }
   if (act === "recarregar") { location.reload(); return; }
+  if (act === "convite-repetir") { S.conviteErro = ""; render(); if (S.user) entrarComConvite(S.user.email.toLowerCase()); return; }
   if (act === "add-membro" || act === "rm-membro") return;
   if (act === "fechar") closeSheet();
   else if (act === "novo-talhao") openTalhao();
