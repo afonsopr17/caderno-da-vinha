@@ -24,6 +24,9 @@ Cada pessoa entra com a sua conta Google ou com email e palavra-passe. Só entra
 | --- | --- |
 | Responsável | tudo: talhões, definições, importar mapas, dar e tirar acesso |
 | Membro | ver tudo, registar ações e alterar os seus próprios registos |
+| Só ver | ver tudo (hoje, talhões, histórico, resumos, exportar CSV), sem registar nem alterar nada |
+
+O papel “Só ver” só fica protegido depois de as regras de `firestore.rules` estarem publicadas no Firebase (passo 6 abaixo). Sempre que `firestore.rules` mudar, volte a colá-las e publique.
 
 ## Publicar no GitHub Pages
 
