@@ -17,10 +17,31 @@ service cloud.firestore {
       return dono() || (membro() && get(/databases/$(database)/documents/membros/$(email())).data.get('papel', 'membro') != 'leitor');
     }
 
+    // entrada pelo link de convite: a própria pessoa junta-se à lista, sempre só com 'leitor' (só ver),
+    // e só se o convite existir e estiver ligado e se o email não tiver sido removido antes (bloqueados)
+    function viaConvite(id) {
+      let d = request.resource.data;
+      return entrou() && id == email()
+        && d.keys().hasOnly(['papel', 'convite', 'criado'])
+        && d.papel == 'leitor'
+        && d.convite is string && d.convite.matches('[A-Za-z0-9]{20,64}')
+        && exists(/databases/$(database)/documents/convites/$(d.convite))
+        && get(/databases/$(database)/documents/convites/$(d.convite)).data.ativo == true
+        && !exists(/databases/$(database)/documents/bloqueados/$(email()));
+    }
+
     // lista de pessoas com acesso: cada pessoa lê a sua entrada; só responsáveis alteram
     match /membros/{id} {
       allow read: if responsavel() || (entrou() && id == email());
-      allow write: if responsavel();
+      allow create: if responsavel() || viaConvite(id);
+      allow update, delete: if responsavel();
+    }
+    // links de convite e emails removidos (não voltam a entrar pelo link): só responsáveis veem e alteram
+    match /convites/{id} {
+      allow read, write: if responsavel();
+    }
+    match /bloqueados/{id} {
+      allow read, write: if responsavel();
     }
     // talhões e definições: todos com acesso leem; só responsáveis alteram
     match /talhoes/{id} {

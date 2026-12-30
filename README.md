@@ -26,6 +26,14 @@ Cada pessoa entra com a sua conta Google ou com email e palavra-passe. Só entra
 | Membro | ver tudo, registar ações e alterar os seus próprios registos |
 | Só ver | ver tudo (hoje, talhões, histórico, resumos, exportar CSV), sem registar nem alterar nada |
 
+### Link de convite (só ver)
+
+Em **Definições → Link de convite**, um responsável cria um link para mandar a um grupo. Quem o abrir entra com a sua conta e fica logo com “Só ver”; o link nunca dá outro papel. Se o link for reencaminhado, quem o receber também entra, por isso:
+
+- **Desligar link** faz com que já ninguém entre por ele; **Criar link novo** troca-o e o antigo deixa de funcionar.
+- **Remover** alguém da lista tira-lhe o acesso logo, e esse email não volta a entrar pelo link (fica em “Removidos”; **Desbloquear** ou dar acesso à mão volta a permitir).
+- O código do link fica só no Firebase, nunca no repositório.
+
 O papel “Só ver” só fica protegido depois de as regras de `firestore.rules` estarem publicadas no Firebase (passo 6 abaixo). Sempre que `firestore.rules` mudar, volte a colá-las e publique.
 
 ## Publicar no GitHub Pages

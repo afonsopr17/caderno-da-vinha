@@ -81,8 +81,18 @@ const S = {
   talhoesModo: lsGet("cv.tmodo") || "mapa",
   mapaCor: "tipo",
   gps: null,            // {lng, lat, acc} | {erro}
-  auth: null, user: null, papel: null, membros: [], authErro: "", pendentes: false,
+  auth: null, user: null, papel: null, membros: [], convites: [], bloqueados: [], conviteErro: "", authErro: "", pendentes: false,
 };
+// link de convite (?convite=CÓDIGO): guardado até a pessoa entrar, e tirado do endereço
+(() => {
+  try {
+    const u = new URL(location.href), c = u.searchParams.get("convite");
+    if (c && /^[A-Za-z0-9]{20,64}$/.test(c)) localStorage.setItem("cv.convite", JSON.stringify(c));
+    if (c !== null) { u.searchParams.delete("convite"); history.replaceState(null, "", u.pathname + u.search + u.hash); }
+  } catch {}
+})();
+const conviteCod = () => lsGet("cv.convite");
+const novoCodigo = () => { const a = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789", b = crypto.getRandomValues(new Uint8Array(24)); return [...b].map(x => a[x % a.length]).join(""); };
 const cached = lsGet("cv.cache");
 if (cached) { S.talhoes = cached.talhoes || []; S.registos = cached.registos || []; S.config = migrarConfig(cached.config); }
 const savedView = lsGet("cv.view"); if (savedView) S.view = savedView;
@@ -137,7 +147,7 @@ const SO_VER = "Tem acesso só para ver. Peça ao responsável se precisar de re
 function persistLocal() { if (S.backend !== "fb") lsSet("cv.cache", { talhoes: S.talhoes, registos: S.registos, config: S.config }); }
 
 function write(op, col, id, data) {
-  const arr = col === "talhoes" ? S.talhoes : col === "registos" ? S.registos : col === "membros" ? S.membros : null;
+  const arr = col === "talhoes" ? S.talhoes : col === "registos" ? S.registos : col === "membros" ? S.membros : col === "convites" ? S.convites : col === "bloqueados" ? S.bloqueados : null;
   if (arr) {
     const i = arr.findIndex(x => x.id === id);
     if (op === "set") { const doc = { ...data, id }; i >= 0 ? (arr[i] = doc) : arr.push(doc); }
@@ -163,7 +173,7 @@ function startLocal() {
   const loc = lsGet("cv.cache"); if (loc) { S.talhoes = loc.talhoes || []; S.registos = loc.registos || []; S.config = migrarConfig(loc.config); }
   setSync(); render();
 }
-const APP_VERSAO = "cv-13"; // igual a VERSAO em sw.js
+const APP_VERSAO = "cv-14"; // igual a VERSAO em sw.js
 async function boot() {
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").then(() => { if (notifLigado()) pedirVerificacao(false); }).catch(() => {});
   const cfg = window.FIREBASE_CONFIG;
@@ -193,11 +203,26 @@ function onUser(u) {
   const email = u.email.toLowerCase();
   const dono = (window.DONOS || []).map(x => String(x).toLowerCase()).includes(email);
   const { fs, db } = fb;
-  userUnsub = fs.onSnapshot(fs.doc(db, "membros", email), snap => {
+  userUnsub = fs.onSnapshot(fs.doc(db, "membros", email), { includeMetadataChanges: true }, snap => {
     S.papel = dono ? "admin" : snap.exists() ? (snap.data().papel || "membro") : null;
+    if (S.papel) { if (conviteCod()) localStorage.removeItem("cv.convite"); S.conviteErro = ""; }
+    else if (conviteCod() && !snap.metadata.fromCache) entrarComConvite(email); // só com a resposta do servidor
+    if (!S.papel && conviteCod()) { S.auth = "sem-acesso"; stopData(); render(); return; }
     if (!S.papel) { S.auth = "sem-acesso"; stopData(); } else { S.auth = "ok"; startData(); }
     render();
   }, () => { S.papel = dono ? "admin" : null; S.auth = S.papel ? "ok" : "sem-acesso"; if (S.papel) startData(); render(); });
+}
+let conviteAJuntar = false;
+function entrarComConvite(email) {
+  if (conviteAJuntar) return; conviteAJuntar = true;
+  const { fs, db } = fb, convite = conviteCod();
+  fs.setDoc(fs.doc(db, "membros", email), { papel: "leitor", convite, criado: Date.now() })
+    .catch(e => {
+      localStorage.removeItem("cv.convite");
+      S.conviteErro = e && e.code === "permission-denied" ? "Este link de convite já não está ativo, ou o acesso desta conta foi retirado." : "Não foi possível usar o link de convite. Volte a abri-lo com rede.";
+      render();
+    })
+    .finally(() => { conviteAJuntar = false; });
 }
 function startData() {
   if (dataUnsubs) return; dataUnsubs = [];
@@ -208,7 +233,11 @@ function startData() {
   dataUnsubs.push(fs.onSnapshot(fs.collection(db, "talhoes"), s => { S.talhoes = docs(s); done("t"); render(); }, err));
   dataUnsubs.push(fs.onSnapshot(fs.collection(db, "registos"), { includeMetadataChanges: true }, s => { S.registos = docs(s); S.pendentes = s.metadata.hasPendingWrites; setSync(); done("r"); render(); }, err));
   dataUnsubs.push(fs.onSnapshot(fs.doc(db, "config", "geral"), s => { S.config = s.exists() ? migrarConfig({ ...DEFAULT_CONFIG, versao: 1, ...s.data() }) : DEFAULT_CONFIG; done("c"); render(); }, err));
-  if (S.papel === "admin") dataUnsubs.push(fs.onSnapshot(fs.collection(db, "membros"), s => { S.membros = docs(s); render(); }, () => {}));
+  if (S.papel === "admin") {
+    dataUnsubs.push(fs.onSnapshot(fs.collection(db, "membros"), s => { S.membros = docs(s); render(); }, () => {}));
+    dataUnsubs.push(fs.onSnapshot(fs.collection(db, "convites"), s => { S.convites = docs(s); render(); }, () => {}));
+    dataUnsubs.push(fs.onSnapshot(fs.collection(db, "bloqueados"), s => { S.bloqueados = docs(s); render(); }, () => {}));
+  }
   if (notifLigado() && pushPronto()) ativarPush(false); // renova o registo do telemóvel (ou passa do modo local para o envio diário)
 }
 
@@ -232,10 +261,13 @@ function vAuth() {
   if (S.auth === "verificar") return `<section class="view auth"><div class="card stack">${logo}<h2>Confirme o seu email</h2>
     <p style="margin:0">Enviámos uma mensagem para <b>${esc(S.user.email)}</b>. Abra o link que lá está e depois volte aqui.</p>${err}
     <button class="btn primary" data-act="ja-confirmei">Já confirmei</button><div class="row"><button class="btn small ghost" data-act="reenviar">Reenviar email</button><button class="btn small ghost" data-act="sair">Sair</button></div></div></section>`;
+  if (S.auth === "sem-acesso" && conviteCod()) return `<section class="view auth"><div class="card empty">A usar o convite…</div></section>`;
   if (S.auth === "sem-acesso") return `<section class="view auth"><div class="card stack">${logo}<h2>Ainda sem acesso</h2>
+    ${S.conviteErro ? `<p class="err">${esc(S.conviteErro)}</p>` : ""}
     <p style="margin:0">A conta <b>${esc(S.user.email)}</b> ainda não foi autorizada. Peça ao responsável da quinta para a adicionar em Definições → Pessoas com acesso.</p>
     <button class="btn small ghost" data-act="sair" style="justify-self:start">Entrar com outra conta</button></div></section>`;
   return `<section class="view auth"><div class="card stack">${logo}<div style="text-align:center"><h2>Caderno da Portelada</h2><p class="lede">Quinta da Portelada</p></div>
+    ${conviteCod() ? `<p class="note" style="margin:0;text-align:center">Recebeu um convite para ver o caderno da quinta. Entre com a sua conta Google, ou crie uma conta com o seu email.</p>` : ""}
     <button class="btn" data-act="google"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Entrar com Google</button>
     <div class="note" style="text-align:center">ou com email</div>
     <div class="field"><label for="a-email">Email</label><input type="email" id="a-email" autocomplete="email" inputmode="email"></div>
@@ -829,6 +861,23 @@ function openVerTalhao(id) {
   `);
 }
 
+const linkConvite = c => location.origin + location.pathname + "?convite=" + c;
+function cardConvite() {
+  const c = S.convites.find(x => x.ativo);
+  const bloq = [...S.bloqueados].sort((x, y) => x.id.localeCompare(y.id));
+  return `<div class="card stack"><h3>Link de convite (só ver)</h3>
+    <p class="note" style="margin:0">Mande o link a um grupo: cada pessoa entra com a sua conta e fica logo com “Só ver”. Quem receber o link reencaminhado também entra, por isso desligue-o quando já não precisar. Quem remover da lista acima não volta a entrar pelo link.</p>
+    ${c ? `<input type="text" readonly value="${esc(linkConvite(c.id))}" aria-label="Link de convite">
+      <div class="row"><button class="btn small primary" data-act="partilhar-convite" data-url="${esc(linkConvite(c.id))}">Partilhar link</button><button class="btn small ghost" data-act="desligar-convite">Desligar link</button><button class="btn small ghost" data-act="criar-convite">Criar link novo</button></div>`
+      : `<p class="note" style="margin:0">Sem link ativo.</p><button class="btn small" data-act="criar-convite" style="justify-self:start">Criar link de convite</button>`}
+    ${bloq.length ? `<details><summary class="note">Removidos, que o link não deixa entrar (${bloq.length})</summary><div class="list">${bloq.map(x => `<div class="item" style="cursor:default"><span class="t"><b>${esc(x.id)}</b></span><button class="btn small ghost" data-act="desbloquear" data-e="${esc(x.id)}">Desbloquear</button></div>`).join("")}</div></details>` : ""}
+  </div>`;
+}
+async function partilharConvite(url) {
+  const texto = "Convite para ver o Caderno da Portelada (Quinta da Portelada):";
+  if (navigator.share) { try { await navigator.share({ title: "Caderno da Portelada", text: texto, url }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
+  try { await navigator.clipboard.writeText(url); toast("Link copiado"); } catch { toast("Copie o link acima"); }
+}
 function openSettings() {
   const cfg = JSON.parse(JSON.stringify(S.config));
   const quem = S.user ? `<div class="card stack"><h3>Sessão</h3><p class="note" style="margin:0">${esc(S.user.email)} · ${papelTxt(S.papel).toLowerCase()}</p><button class="btn small" data-act="sair" style="justify-self:start">Sair</button></div>` : "";
@@ -845,9 +894,10 @@ function openSettings() {
     <div class="field"><label for="cfg-aviso">Avisar com quantos dias de antecedência</label><input type="number" id="cfg-aviso" min="0" value="${cfg.avisoDias ?? 7}"></div>
     <div class="formbar"><button class="btn primary" data-act="guardar-cfg">Guardar</button></div>
     ${S.backend === "fb" ? `<div class="card stack"><h3>Pessoas com acesso</h3><p class="note" style="margin:0">Quem estiver nesta lista entra com esse email (conta Google ou email e palavra-passe). Membros registam ações; quem tem “Só ver” vê tudo mas não altera nada; responsáveis também gerem talhões e definições. Para mudar o papel de alguém, dê acesso outra vez ao mesmo email com o papel novo.</p>
-      <div class="list">${[...S.membros].sort((x, y) => x.id.localeCompare(y.id)).map(m => `<div class="item" style="cursor:default"><span class="dot" style="--c:${m.papel === "admin" ? "var(--accent)" : m.papel === "leitor" ? "var(--muted)" : "var(--leaf)"}"></span><span class="t"><b>${esc(m.id)}</b><span>${esc(papelTxt(m.papel))}</span></span><button class="btn small ghost" data-act="rm-membro" data-e="${esc(m.id)}">Remover</button></div>`).join("") || `<div class="empty">Ainda ninguém. Adicione o primeiro email abaixo.</div>`}</div>
+      <div class="list">${[...S.membros].sort((x, y) => x.id.localeCompare(y.id)).map(m => `<div class="item" style="cursor:default"><span class="dot" style="--c:${m.papel === "admin" ? "var(--accent)" : m.papel === "leitor" ? "var(--muted)" : "var(--leaf)"}"></span><span class="t"><b>${esc(m.id)}</b><span>${esc(papelTxt(m.papel))}${m.convite ? " · entrou pelo link" : ""}</span></span><button class="btn small ghost" data-act="rm-membro" data-e="${esc(m.id)}">Remover</button></div>`).join("") || `<div class="empty">Ainda ninguém. Adicione o primeiro email abaixo.</div>`}</div>
       <div class="inline" style="grid-template-columns:1fr auto"><input type="email" id="m-email" placeholder="email@exemplo.com" aria-label="Email a adicionar" inputmode="email"><select id="m-papel" aria-label="Papel"><option value="membro">Membro</option><option value="leitor">Só ver</option><option value="admin">Responsável</option></select></div>
-      <button class="btn small" data-act="add-membro" style="justify-self:start">Dar acesso</button></div>` : ""}
+      <button class="btn small" data-act="add-membro" style="justify-self:start">Dar acesso</button></div>
+    ${cardConvite()}` : ""}
     <div class="card stack"><h3>Importar talhões do mapa</h3><p class="note" style="margin:0">Ficheiro KML (Google Earth/My Maps) ou GeoJSON com os limites dos talhões. Talhões com o mesmo nome são atualizados, sem perder registos.</p><label class="btn small" style="justify-self:start">Escolher ficheiro<input type="file" id="imp-file" accept=".kml,.geojson,.json,application/vnd.google-earth.kml+xml,application/geo+json,application/json" hidden></label></div>` : ""}
     <div class="card stack"><div class="row" style="justify-content:space-between;align-items:center;gap:12px"><h3><label for="cfg-notif">Notificações dos prazos</label></h3>
       <input type="checkbox" class="switch" id="cfg-notif" ${notifLigado() ? "checked" : ""} ${notifSuportado() ? "" : "disabled"} aria-describedby="notif-txt"></div>
@@ -873,12 +923,23 @@ function openSettings() {
       if (b.dataset.act === "add-membro") {
         const em = $("#m-email", s).value.trim().toLowerCase();
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { toast("Escreva um email válido."); return; }
-        write("set", "membros", em, { papel: $("#m-papel", s).value, adicionadoPor: S.user?.email || "", criado: Date.now() }); draw(s); toast("Acesso dado a " + em);
+        write("set", "membros", em, { papel: $("#m-papel", s).value, adicionadoPor: S.user?.email || "", criado: Date.now() });
+        if (S.bloqueados.some(x => x.id === em)) write("delete", "bloqueados", em);
+        draw(s); toast("Acesso dado a " + em);
       }
       if (b.dataset.act === "rm-membro") {
-        if (b.dataset.confirm) { write("delete", "membros", b.dataset.e); draw(s); toast("Acesso removido"); }
+        // quem é removido fica bloqueado: o link de convite não lhe volta a dar acesso
+        if (b.dataset.confirm) { write("delete", "membros", b.dataset.e); write("set", "bloqueados", b.dataset.e, { removido: Date.now(), por: S.user?.email || "" }); draw(s); toast("Acesso removido"); }
         else { b.dataset.confirm = "1"; b.textContent = "Confirmar"; }
       }
+      if (b.dataset.act === "desbloquear") { write("delete", "bloqueados", b.dataset.e); draw(s); toast("Pode voltar a entrar pelo link"); }
+      if (b.dataset.act === "criar-convite") {
+        if (S.convites.length && !b.dataset.confirm) { b.dataset.confirm = "1"; b.textContent = "Confirmar: o link antigo deixa de funcionar"; return; }
+        [...S.convites].forEach(c => write("delete", "convites", c.id));
+        write("set", "convites", novoCodigo(), { ativo: true, criado: Date.now(), criadoPor: S.user?.email || "" }); draw(s); toast("Link de convite criado");
+      }
+      if (b.dataset.act === "desligar-convite") { [...S.convites].forEach(c => write("delete", "convites", c.id)); draw(s); toast("Link desligado: já ninguém entra por ele"); }
+      if (b.dataset.act === "partilhar-convite") partilharConvite(b.dataset.url);
       if (b.dataset.act === "guardar-cfg") {
         e.stopPropagation(); if (blockDemo()) return;
         cfg.avisoDias = Math.max(0, +$("#cfg-aviso", s).value || 0);
