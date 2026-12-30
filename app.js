@@ -158,7 +158,7 @@ function startLocal() {
   const loc = lsGet("cv.cache"); if (loc) { S.talhoes = loc.talhoes || []; S.registos = loc.registos || []; S.config = migrarConfig(loc.config); }
   setSync(); render();
 }
-const APP_VERSAO = "cv-9"; // igual a VERSAO em sw.js
+const APP_VERSAO = "cv-10"; // igual a VERSAO em sw.js
 async function boot() {
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").then(() => { if (notifLigado()) pedirVerificacao(false); }).catch(() => {});
   const cfg = window.FIREBASE_CONFIG;
@@ -229,7 +229,7 @@ function vAuth() {
   if (S.auth === "sem-acesso") return `<section class="view auth"><div class="card stack">${logo}<h2>Ainda sem acesso</h2>
     <p style="margin:0">A conta <b>${esc(S.user.email)}</b> ainda não foi autorizada. Peça ao responsável da quinta para a adicionar em Definições → Pessoas com acesso.</p>
     <button class="btn small ghost" data-act="sair" style="justify-self:start">Entrar com outra conta</button></div></section>`;
-  return `<section class="view auth"><div class="card stack">${logo}<div style="text-align:center"><h2>Caderno da Vinha</h2><p class="lede">Quinta da Portelada</p></div>
+  return `<section class="view auth"><div class="card stack">${logo}<div style="text-align:center"><h2>Caderno da Portelada</h2><p class="lede">Quinta da Portelada</p></div>
     <button class="btn" data-act="google"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Entrar com Google</button>
     <div class="note" style="text-align:center">ou com email</div>
     <div class="field"><label for="a-email">Email</label><input type="email" id="a-email" autocomplete="email" inputmode="email"></div>
@@ -889,7 +889,7 @@ const notifLigado = () => lsGet("cv.notif") === true && notifSuportado() && Noti
 function notifTexto() {
   const dias = S.config.avisoDias ?? 7;
   if (!notifSuportado()) return "Este navegador não permite notificações da app. Instale a app no ecrã inicial (Chrome no Android) ou use os avisos no calendário.";
-  if (Notification.permission === "denied") return "As notificações estão bloqueadas para esta app. Autorize-as nas definições do telemóvel (Apps → Vinha → Notificações) e volte a ligar aqui.";
+  if (Notification.permission === "denied") return "As notificações estão bloqueadas para esta app. Autorize-as nas definições do telemóvel (Apps → Portelada → Notificações) e volte a ligar aqui.";
   if (notifLigado()) return `Ligado neste telemóvel: recebe uma notificação por dia com o que está atrasado ou para os próximos ${dias} dias, mesmo com a app fechada. O telemóvel escolhe a hora (entre as 8h e as 21h) e usa os registos da última vez que a app abriu.`;
   return `Ligue para receber todos os dias uma notificação com o que está atrasado ou para os próximos ${dias} dias, sem ter de abrir a app nem carregar em botões. Vale para este telemóvel.`;
 }
@@ -938,7 +938,7 @@ function exportCSV() {
   const { registos } = D(); const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const rows = [["Data", "Ação", "Talhão", "Casta", "Tipo", "Peso (kg)", "Produto", "Repetir (dias)", "Notas"]];
   [...registos].sort((a, b) => a.data.localeCompare(b.data)).forEach(r => { const t = talhaoById(r.talhaoId) || {}; rows.push([r.data, acaoById(r.acao).nome, t.nome, t.casta, TIPOS[t.tipo] || "", r.pesoKg ?? "", r.produto ?? "", r.proxDias ?? "", r.notas ?? ""]); });
-  saveFile(`registos-vinha-${todayISO()}.csv`, "﻿" + rows.map(r => r.map(q).join(";")).join("\r\n"), "CSV");
+  saveFile(`registos-portelada-${todayISO()}.csv`, "﻿" + rows.map(r => r.map(q).join(";")).join("\r\n"), "CSV");
 }
 function exportICS() {
   const { talhoes, registos } = D(); const ev = [];
@@ -953,8 +953,8 @@ function exportICS() {
       "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${icsEsc(`Amanhã: ${a.nome} – ${t.nome}`)}`, "TRIGGER:-PT15H", "END:VALARM", "END:VEVENT"].join("\r\n"));
   }
   if (!ev.length) { toast("Não há prazos marcados para pôr no calendário."); return; }
-  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Caderno da Vinha//PT", "CALSCALE:GREGORIAN", "X-WR-CALNAME:Vinha – prazos", ...ev, "END:VCALENDAR"].join("\r\n");
-  saveFile(`prazos-vinha-${todayISO()}.ics`, ics, "Calendário");
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Caderno da Portelada//PT", "CALSCALE:GREGORIAN", "X-WR-CALNAME:Portelada – prazos", ...ev, "END:VCALENDAR"].join("\r\n");
+  saveFile(`prazos-portelada-${todayISO()}.ics`, ics, "Calendário");
 }
 
 /* ---------- eventos ---------- */
