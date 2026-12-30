@@ -31,6 +31,12 @@ service cloud.firestore {
       allow read: if temAcesso();
       allow write: if responsavel();
     }
+    // telemóveis que pediram notificações (o documento tem o nome do token do telemóvel): cada pessoa só gere os seus.
+    // O envio diário lê esta lista com a conta de serviço, que não passa por estas regras.
+    match /dispositivos/{token} {
+      allow create, update: if temAcesso() && request.resource.data.email == email() && request.resource.data.keys().hasOnly(['email', 'atualizado', 'aparelho']);
+      allow delete: if entrou() && resource.data.email == email();
+    }
     // registos: todos com acesso leem; membros criam e alteram os seus, responsáveis alteram todos; 'só ver' não altera nada
     match /registos/{id} {
       allow read: if temAcesso();

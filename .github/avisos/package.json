@@ -1,0 +1,7 @@
+{
+  "name": "avisos-portelada",
+  "private": true,
+  "type": "module",
+  "description": "Envio diário das notificações dos prazos (corre no GitHub Actions)",
+  "dependencies": { "firebase-admin": "^13.0.0" }
+}

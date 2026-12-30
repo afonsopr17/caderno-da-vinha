@@ -11,7 +11,7 @@ Funciona no telemóvel (pode ser instalada no ecrã inicial e abre sem rede na v
 - **Registar (+):** ação, data, um ou vários talhões, peso em kg nas colheitas e daqui a quantos dias se repete.
 - **Histórico:** todos os registos, com filtros e exportação para CSV.
 - **Resumos:** kg por semana, mês ou ano, comparados com o ano anterior, e evolução anual por casta.
-- **Notificações dos prazos:** em Definições, um interruptor por telemóvel. Ligado, a app mostra uma notificação por dia com o que está atrasado ou para breve, mesmo fechada (Chrome no Android, com a app instalada). Continua a haver a opção de pôr os prazos no calendário.
+- **Notificações dos prazos:** em Definições, um interruptor por telemóvel. Com o envio diário configurado (ver abaixo), chega todos os dias por volta das 8h uma notificação com os prazos, já com os registos de todos. Sem ele, é o próprio telemóvel que avisa, uma vez por dia, com os dados da última vez que a app abriu.
 - **Cópia dos dados:** os registos vão sozinhos para o Firebase quando são gravados; sem rede ficam no telemóvel e seguem depois. O CSV é só para Excel.
 
 Sem o Firebase configurado, a app funciona em **modo de demonstração**: os dados ficam guardados só no aparelho.
@@ -46,6 +46,17 @@ O papel “Só ver” só fica protegido depois de as regras de `firestore.rules
 
 Os valores de `firebase-config.js` não são secretos. Quem protege os dados são as regras do passo 6.
 
+## Envio diário das notificações
+
+O GitHub Actions (`.github/workflows/avisos.yml`) corre todos os dias às 8h de Portugal, lê os prazos no Firebase e envia a notificação para os telemóveis que a ligaram. É grátis (Firebase Cloud Messaging e GitHub Actions num repositório público).
+
+1. Consola Firebase → **Definições do projeto → Cloud Messaging → Certificados de push Web → Gerar par de chaves**. A chave pública vai para `window.FIREBASE_VAPID` em `firebase-config.js` (não é secreta).
+2. Consola Firebase → **Definições do projeto → Contas de serviço → Gerar nova chave privada**. Cole o conteúdo do ficheiro num segredo do repositório chamado `FIREBASE_SERVICE_ACCOUNT` (**Settings → Secrets and variables → Actions**) e apague o ficheiro. Esta chave nunca vai para o repositório.
+3. Publique as regras de `firestore.rules` (incluem a coleção `dispositivos`).
+4. Para testar: **Actions → Avisos dos prazos → Run workflow**.
+
+O GitHub suspende os horários automáticos de um repositório sem alterações há 60 dias e avisa por email; basta carregar em **Enable workflow** na página da ação.
+
 ## Ficheiros
 
 | Ficheiro | Para quê |
@@ -53,6 +64,7 @@ Os valores de `firebase-config.js` não são secretos. Quem protege os dados sã
 | `index.html`, `app.css`, `app.js` | a app |
 | `firebase-config.js` | ligação ao Firebase e responsáveis |
 | `firestore.rules` | quem pode ler e alterar cada coisa |
+| `.github/workflows/avisos.yml`, `.github/avisos/` | envio diário das notificações |
 | `sw.js`, `manifest.webmanifest`, `icons/` | instalação no telemóvel e funcionamento sem rede |
 
 Depois de alterar a app, aumente `VERSAO` em `sw.js` para os telemóveis receberem a versão nova.

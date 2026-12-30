@@ -1,0 +1,33 @@
+# Envia todos os dias, por volta das 8h de Portugal, as notificações dos prazos.
+# Precisa do segredo FIREBASE_SERVICE_ACCOUNT (Settings → Secrets and variables → Actions).
+name: Avisos dos prazos
+on:
+  schedule:
+    - cron: "0 7 * * *"   # 8h na hora de verão
+    - cron: "0 8 * * *"   # 8h na hora de inverno
+  workflow_dispatch:
+    inputs:
+      teste:
+        description: "Enviar já uma notificação de teste"
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency: avisos
+jobs:
+  enviar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .github/avisos
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: node enviar.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          TESTE: ${{ github.event_name == 'workflow_dispatch' && inputs.teste }}
