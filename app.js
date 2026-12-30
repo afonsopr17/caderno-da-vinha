@@ -163,7 +163,7 @@ function startLocal() {
   const loc = lsGet("cv.cache"); if (loc) { S.talhoes = loc.talhoes || []; S.registos = loc.registos || []; S.config = migrarConfig(loc.config); }
   setSync(); render();
 }
-const APP_VERSAO = "cv-12"; // igual a VERSAO em sw.js
+const APP_VERSAO = "cv-13"; // igual a VERSAO em sw.js
 async function boot() {
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").then(() => { if (notifLigado()) pedirVerificacao(false); }).catch(() => {});
   const cfg = window.FIREBASE_CONFIG;

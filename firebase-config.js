@@ -12,7 +12,7 @@ window.FIREBASE_CONFIG = {
 
 // Chave pública para as notificações enviadas pelo servidor (Consola Firebase → Definições do projeto →
 // Cloud Messaging → Certificados de push Web → Par de chaves). Não é secreta. Vazia = avisos feitos só no telemóvel.
-window.FIREBASE_VAPID = "";
+window.FIREBASE_VAPID = "BGNQjL79Zl21arulSFBwCEZXJ2j08adGFzOWtMSm3slz7T9QrcrQ6kNoZKz8HB2vdn2UzM27xx7zFG_VYuPWY7g";
 
 // Emails dos responsáveis da quinta. Têm acesso total e podem dar acesso a outras pessoas.
 // Fica vazio de propósito: o repositório é público. O primeiro responsável é criado
