@@ -1,6 +1,6 @@
 // Guarda a app no telemóvel para abrir mesmo sem rede na vinha.
 // Mude VERSAO sempre que publicar alterações aos ficheiros abaixo.
-const VERSAO = "cv-11";
+const VERSAO = "cv-12";
 const AVISOS = "cv-avisos"; // prazos guardados pela app para as notificações (não é apagado nas atualizações)
 const BASE = ["./", "index.html", "app.css", "app.js", "firebase-config.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
 
@@ -57,6 +57,13 @@ async function verificarAvisos(forcar) {
   const corpo = itens.slice(0, 5).map(i => `${i.nome}: ${quando(i.falta)}`).join("\n") + (itens.length > 5 ? `\n+ ${itens.length - 5} mais` : "");
   await self.registration.showNotification(titulo, { ...opts, body: corpo });
 }
+// Notificação enviada pelo servidor (envio diário, ver .github/avisos): mensagem só com dados {titulo, corpo}
+self.addEventListener("push", e => {
+  let j = {}; try { j = e.data ? e.data.json() : {}; } catch {}
+  const d = j.data || {}, n = j.notification || {};
+  const titulo = d.titulo || n.title || "Prazos da vinha", corpo = d.corpo || n.body || "";
+  e.waitUntil(self.registration.showNotification(titulo, { tag: "prazos", body: corpo, icon: "icons/icon-192.png", badge: "icons/icon-192.png", data: { url: "./" } }));
+});
 self.addEventListener("periodicsync", e => { if (e.tag === "prazos") e.waitUntil(verificarAvisos(false)); });
 self.addEventListener("message", e => { if (e.data && e.data.tipo === "verificar-avisos") e.waitUntil(verificarAvisos(!!e.data.forcar)); });
 self.addEventListener("notificationclick", e => {

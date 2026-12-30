@@ -163,7 +163,7 @@ function startLocal() {
   const loc = lsGet("cv.cache"); if (loc) { S.talhoes = loc.talhoes || []; S.registos = loc.registos || []; S.config = migrarConfig(loc.config); }
   setSync(); render();
 }
-const APP_VERSAO = "cv-11"; // igual a VERSAO em sw.js
+const APP_VERSAO = "cv-12"; // igual a VERSAO em sw.js
 async function boot() {
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").then(() => { if (notifLigado()) pedirVerificacao(false); }).catch(() => {});
   const cfg = window.FIREBASE_CONFIG;
@@ -175,7 +175,7 @@ async function boot() {
     const a = app.initializeApp(cfg);
     let db; try { db = fs.initializeFirestore(a, { localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() }) }); } catch { db = fs.getFirestore(a); }
     const auth = au.getAuth(a); auth.languageCode = "pt";
-    fb = { db, auth, au, fs };
+    fb = { app: a, db, auth, au, fs };
     au.getRedirectResult(auth).catch(e => { S.authErro = authMsg(e); render(); });
     au.onAuthStateChanged(auth, onUser);
   } catch {
@@ -209,6 +209,7 @@ function startData() {
   dataUnsubs.push(fs.onSnapshot(fs.collection(db, "registos"), { includeMetadataChanges: true }, s => { S.registos = docs(s); S.pendentes = s.metadata.hasPendingWrites; setSync(); done("r"); render(); }, err));
   dataUnsubs.push(fs.onSnapshot(fs.doc(db, "config", "geral"), s => { S.config = s.exists() ? migrarConfig({ ...DEFAULT_CONFIG, versao: 1, ...s.data() }) : DEFAULT_CONFIG; done("c"); render(); }, err));
   if (S.papel === "admin") dataUnsubs.push(fs.onSnapshot(fs.collection(db, "membros"), s => { S.membros = docs(s); render(); }, () => {}));
+  if (notifLigado() && pushPronto()) ativarPush(false); // renova o registo do telemóvel (ou passa do modo local para o envio diário)
 }
 
 /* ---------- entrar ---------- */
@@ -897,6 +898,7 @@ function notifTexto() {
   const dias = S.config.avisoDias ?? 7;
   if (!notifSuportado()) return "Este navegador não permite notificações da app. Instale a app no ecrã inicial (Chrome no Android) ou use os avisos no calendário.";
   if (Notification.permission === "denied") return "As notificações estão bloqueadas para esta app. Autorize-as nas definições do telemóvel (Apps → Portelada → Notificações) e volte a ligar aqui.";
+  if (notifLigado() && lsGet("cv.notif.modo") === "push") return `Ligado neste telemóvel: todos os dias por volta das 8h recebe uma notificação com o que está atrasado ou para os próximos ${dias} dias, já com os registos de todas as pessoas, mesmo com a app fechada.`;
   if (notifLigado()) return `Ligado neste telemóvel: recebe uma notificação por dia com o que está atrasado ou para os próximos ${dias} dias, mesmo com a app fechada. O telemóvel escolhe a hora (entre as 8h e as 21h) e usa os registos da última vez que a app abriu.`;
   return `Ligue para receber todos os dias uma notificação com o que está atrasado ou para os próximos ${dias} dias, sem ter de abrir a app nem carregar em botões. Vale para este telemóvel.`;
 }
@@ -904,7 +906,7 @@ async function estadoAvisos() { try { const r = await (await caches.open("cv-avi
 async function gravarAvisos(o) { try { await (await caches.open("cv-avisos")).put("estado", new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json" } })); } catch {} }
 let avisoTimer = null;
 function guardarAvisos(forcar) {
-  if (!notifLigado() || !S.ready) return;
+  if (!notifLigado() || !S.ready || lsGet("cv.notif.modo") === "push") return;
   clearTimeout(avisoTimer);
   avisoTimer = setTimeout(async () => {
     const { talhoes, registos } = D(); const itens = [];
@@ -921,16 +923,49 @@ async function pedirVerificacao(forcar) {
     if (forcar && reg.active) reg.active.postMessage({ tipo: "verificar-avisos", forcar: true });
   } catch {}
 }
-async function ligarNotif(on) {
-  if (!on) {
-    lsSet("cv.notif", false); await gravarAvisos({ ...(await estadoAvisos()), ligado: false });
-    try { const reg = await navigator.serviceWorker.ready; reg.periodicSync && await reg.periodicSync.unregister("prazos"); } catch {}
-    return true;
+async function pararLocal() {
+  await gravarAvisos({ ...(await estadoAvisos()), ligado: false });
+  try { const reg = await navigator.serviceWorker.ready; reg.periodicSync && await reg.periodicSync.unregister("prazos"); } catch {}
+}
+// Envio diário pelo servidor (GitHub Actions + Firebase Cloud Messaging): precisa da chave pública FIREBASE_VAPID.
+const pushPronto = () => S.backend === "fb" && !!window.FIREBASE_VAPID && !!S.user && S.auth === "ok";
+let fbMsg = null;
+async function mensagens() {
+  if (!fbMsg) {
+    const m = await import(`https://www.gstatic.com/firebasejs/${FB_VER}/firebase-messaging.js`);
+    if (!(await m.isSupported())) throw new Error("sem suporte");
+    fbMsg = { m, msg: m.getMessaging(fb.app) };
   }
+  return fbMsg;
+}
+async function ativarPush(confirmar) {
+  try {
+    const { m, msg } = await mensagens();
+    const reg = await navigator.serviceWorker.ready;
+    const token = await m.getToken(msg, { vapidKey: window.FIREBASE_VAPID, serviceWorkerRegistration: reg });
+    if (!token) throw new Error("sem token");
+    const antigo = lsGet("cv.notif.token");
+    if (antigo && antigo !== token) fb.fs.deleteDoc(fb.fs.doc(fb.db, "dispositivos", antigo)).catch(() => {});
+    await fb.fs.setDoc(fb.fs.doc(fb.db, "dispositivos", token), { email: S.user.email.toLowerCase(), atualizado: Date.now(), aparelho: navigator.userAgent.slice(0, 200) });
+    lsSet("cv.notif.token", token); lsSet("cv.notif.modo", "push"); await pararLocal();
+    if (confirmar) reg.showNotification("Notificações ligadas", { tag: "prazos", icon: "icons/icon-192.png", badge: "icons/icon-192.png", body: `Todos os dias por volta das 8h recebe aqui os prazos atrasados ou para os próximos ${S.config.avisoDias ?? 7} dias.` });
+    return true;
+  } catch { return false; }
+}
+async function desativarPush() {
+  const token = lsGet("cv.notif.token"); lsSet("cv.notif.token", null); lsSet("cv.notif.modo", null);
+  if (!token || !fb) return;
+  fb.fs.deleteDoc(fb.fs.doc(fb.db, "dispositivos", token)).catch(() => {});
+  try { const { m, msg } = await mensagens(); await m.deleteToken(msg); } catch {}
+}
+async function ligarNotif(on) {
+  if (!on) { lsSet("cv.notif", false); await pararLocal(); await desativarPush(); return true; }
   if (!notifSuportado()) { toast("Este aparelho não permite notificações da app."); return false; }
   const p = await Notification.requestPermission();
   if (p !== "granted") { toast("Sem autorização para notificações. Pode dá-la nas definições do telemóvel."); return false; }
-  lsSet("cv.notif", true); guardarAvisos(true); return true;
+  lsSet("cv.notif", true);
+  if (pushPronto() && await ativarPush(true)) return true;
+  lsSet("cv.notif.modo", null); guardarAvisos(true); return true; // sem envio diário configurado: avisos feitos no próprio telemóvel
 }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") guardarAvisos(); });
 
