@@ -11,7 +11,8 @@ Funciona no telemóvel (pode ser instalada no ecrã inicial e abre sem rede na v
 - **Registar (+):** ação, data, um ou vários talhões, peso em kg nas colheitas e daqui a quantos dias se repete.
 - **Histórico:** todos os registos, com filtros e exportação para CSV.
 - **Resumos:** kg por semana, mês ou ano, comparados com o ano anterior, e evolução anual por casta.
-- **Avisos no calendário:** descarrega os prazos para o calendário do telemóvel, que avisa na véspera e no dia.
+- **Notificações dos prazos:** em Definições, um interruptor por telemóvel. Ligado, a app mostra uma notificação por dia com o que está atrasado ou para breve, mesmo fechada (Chrome no Android, com a app instalada). Continua a haver a opção de pôr os prazos no calendário.
+- **Cópia dos dados:** os registos vão sozinhos para o Firebase quando são gravados; sem rede ficam no telemóvel e seguem depois. O CSV é só para Excel.
 
 Sem o Firebase configurado, a app funciona em **modo de demonstração**: os dados ficam guardados só no aparelho.
 

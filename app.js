@@ -158,9 +158,9 @@ function startLocal() {
   const loc = lsGet("cv.cache"); if (loc) { S.talhoes = loc.talhoes || []; S.registos = loc.registos || []; S.config = migrarConfig(loc.config); }
   setSync(); render();
 }
-const APP_VERSAO = "cv-8"; // igual a VERSAO em sw.js
+const APP_VERSAO = "cv-9"; // igual a VERSAO em sw.js
 async function boot() {
-  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").then(() => { if (notifLigado()) pedirVerificacao(false); }).catch(() => {});
   const cfg = window.FIREBASE_CONFIG;
   if (!cfg || !cfg.apiKey) { startLocal(); return; }
   S.backend = "fb"; S.auth = "a carregar"; render();
@@ -300,6 +300,7 @@ function render() {
   document.body.classList.toggle("gate", gate);
   $("#main").innerHTML = gate ? vAuth() : (VIEWS[S.view] || vHoje)();
   if ($("#map svg")) mapLabels();
+  guardarAvisos();
 }
 function demoBanner() {
   if (!isDemo()) return "";
@@ -840,12 +841,22 @@ function openSettings() {
       <div class="inline" style="grid-template-columns:1fr auto"><input type="email" id="m-email" placeholder="email@exemplo.com" aria-label="Email a adicionar" inputmode="email"><select id="m-papel" aria-label="Papel"><option value="membro">Membro</option><option value="admin">Responsável</option></select></div>
       <button class="btn small" data-act="add-membro" style="justify-self:start">Dar acesso</button></div>` : ""}
     <div class="card stack"><h3>Importar talhões do mapa</h3><p class="note" style="margin:0">Ficheiro KML (Google Earth/My Maps) ou GeoJSON com os limites dos talhões. Talhões com o mesmo nome são atualizados, sem perder registos.</p><label class="btn small" style="justify-self:start">Escolher ficheiro<input type="file" id="imp-file" accept=".kml,.geojson,.json,application/vnd.google-earth.kml+xml,application/geo+json,application/json" hidden></label></div>` : ""}
-    <div class="card stack"><h3>Avisos no telemóvel</h3><p class="note" style="margin:0">A app mostra os prazos no ecrã “Hoje”. Para receber notificações, use “Avisos no calendário”: descarrega um ficheiro com os próximos prazos que o calendário do telemóvel importa e avisa no próprio dia às 9h (e na véspera). Volte a importar depois de novos registos.</p><button class="btn small" data-act="calendario" style="justify-self:start">Avisos no calendário</button></div>
-    <div class="card stack"><h3>Cópia dos dados</h3><p class="note" style="margin:0">${S.backend === "fb" ? "Os dados ficam no servidor da quinta e aparecem a todas as pessoas com acesso. Sem rede, o que registar fica no telemóvel e é enviado quando houver ligação." : "Modo de demonstração: os dados ficam só neste aparelho."}</p><button class="btn small" data-act="exportar" style="justify-self:start">Exportar todos os registos (CSV)</button></div>
+    <div class="card stack"><div class="row" style="justify-content:space-between;align-items:center;gap:12px"><h3><label for="cfg-notif">Notificações dos prazos</label></h3>
+      <input type="checkbox" class="switch" id="cfg-notif" ${notifLigado() ? "checked" : ""} ${notifSuportado() ? "" : "disabled"} aria-describedby="notif-txt"></div>
+      <p class="note" id="notif-txt" style="margin:0">${notifTexto()}</p>
+      <details><summary class="note">Prefere os avisos no calendário do telemóvel?</summary><p class="note">Descarrega um ficheiro com os próximos prazos que o calendário importa e avisa no próprio dia às 9h (e na véspera). Tem de voltar a importar depois de novos registos.</p><button class="btn small ghost" data-act="calendario">Avisos no calendário</button></details></div>
+    <div class="card stack"><h3>Cópia dos dados</h3><p class="note" style="margin:0">${S.backend === "fb" ? `Não precisa de carregar em nada: cada registo é enviado sozinho para o servidor da quinta assim que o grava, e aparece logo a todas as pessoas com acesso. Sem rede, fica guardado no telemóvel e segue sozinho quando houver ligação.</p><p class="sync-state ${!navigator.onLine || S.pendentes ? "pend" : "ok"}">${!navigator.onLine ? "Sem rede agora: o que registar fica no telemóvel e segue depois." : S.pendentes ? "A enviar registos para o servidor…" : "✓ Tudo guardado no servidor."}` : "Modo de demonstração: os dados ficam só neste aparelho."}</p>
+      <p class="note" style="margin:0">O ficheiro CSV é só para abrir no Excel ou guardar à parte; não é preciso para os dados ficarem guardados.</p><button class="btn small ghost" data-act="exportar" style="justify-self:start">Descarregar registos em CSV</button></div>
     ${quem}`;
   };
   sheet("", s => {
     draw(s);
+    s.addEventListener("change", async e => {
+      if (e.target.id !== "cfg-notif") return;
+      const ok = await ligarNotif(e.target.checked);
+      e.target.checked = notifLigado(); const t = $("#notif-txt", s); if (t) t.textContent = notifTexto();
+      if (ok) toast(e.target.checked ? "Notificações ligadas neste telemóvel" : "Notificações desligadas");
+    });
     s.addEventListener("input", e => { const i = e.target.dataset.i; if (i !== undefined) cfg.acoes[+i][e.target.dataset.f] = e.target.dataset.f === "intervalo" ? (+e.target.value || 0) : e.target.value; });
     s.addEventListener("click", e => {
       const b = e.target.closest("[data-act]"); if (!b) return;
@@ -869,6 +880,52 @@ function openSettings() {
     });
   });
 }
+
+/* ---------- notificações ---------- */
+// Ligadas, a app guarda os próximos prazos para o service worker (sw.js), que mostra uma
+// notificação por dia, também com a app fechada (verificação periódica do Android/Chrome).
+const notifSuportado = () => "Notification" in window && "serviceWorker" in navigator && window.isSecureContext;
+const notifLigado = () => lsGet("cv.notif") === true && notifSuportado() && Notification.permission === "granted";
+function notifTexto() {
+  const dias = S.config.avisoDias ?? 7;
+  if (!notifSuportado()) return "Este navegador não permite notificações da app. Instale a app no ecrã inicial (Chrome no Android) ou use os avisos no calendário.";
+  if (Notification.permission === "denied") return "As notificações estão bloqueadas para esta app. Autorize-as nas definições do telemóvel (Apps → Vinha → Notificações) e volte a ligar aqui.";
+  if (notifLigado()) return `Ligado neste telemóvel: recebe uma notificação por dia com o que está atrasado ou para os próximos ${dias} dias, mesmo com a app fechada. O telemóvel escolhe a hora (entre as 8h e as 21h) e usa os registos da última vez que a app abriu.`;
+  return `Ligue para receber todos os dias uma notificação com o que está atrasado ou para os próximos ${dias} dias, sem ter de abrir a app nem carregar em botões. Vale para este telemóvel.`;
+}
+async function estadoAvisos() { try { const r = await (await caches.open("cv-avisos")).match("estado"); return r ? await r.json() : {}; } catch { return {}; } }
+async function gravarAvisos(o) { try { await (await caches.open("cv-avisos")).put("estado", new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json" } })); } catch {} }
+let avisoTimer = null;
+function guardarAvisos(forcar) {
+  if (!notifLigado() || !S.ready) return;
+  clearTimeout(avisoTimer);
+  avisoTimer = setTimeout(async () => {
+    const { talhoes, registos } = D(); const itens = [];
+    for (const t of talhoes) for (const a of acoes()) { const e = estado(t, a, registos); if (e.due) itens.push({ nome: `${a.nome} – ${t.nome}`, due: e.due }); }
+    const antes = await estadoAvisos();
+    await gravarAvisos({ ...antes, ligado: true, itens, avisoDias: S.config.avisoDias ?? 7, ...(forcar ? { ultimo: null } : {}) });
+    if (forcar) pedirVerificacao(true);
+  }, forcar ? 0 : 1500);
+}
+async function pedirVerificacao(forcar) {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if (reg.periodicSync) await reg.periodicSync.register("prazos", { minInterval: 12 * 3600e3 }).catch(() => {});
+    if (forcar && reg.active) reg.active.postMessage({ tipo: "verificar-avisos", forcar: true });
+  } catch {}
+}
+async function ligarNotif(on) {
+  if (!on) {
+    lsSet("cv.notif", false); await gravarAvisos({ ...(await estadoAvisos()), ligado: false });
+    try { const reg = await navigator.serviceWorker.ready; reg.periodicSync && await reg.periodicSync.unregister("prazos"); } catch {}
+    return true;
+  }
+  if (!notifSuportado()) { toast("Este aparelho não permite notificações da app."); return false; }
+  const p = await Notification.requestPermission();
+  if (p !== "granted") { toast("Sem autorização para notificações. Pode dá-la nas definições do telemóvel."); return false; }
+  lsSet("cv.notif", true); guardarAvisos(true); return true;
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") guardarAvisos(); });
 
 /* ---------- ficheiros ---------- */
 function saveFile(filename, data, label) {
