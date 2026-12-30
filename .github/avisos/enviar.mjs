@@ -7,10 +7,11 @@ import { getMessaging } from "firebase-admin/messaging";
 import { prazos, mensagem } from "./prazos.mjs";
 
 const conta = process.env.FIREBASE_SERVICE_ACCOUNT;
-if (!conta) { console.error("Falta o segredo FIREBASE_SERVICE_ACCOUNT nas definições do repositório."); process.exit(1); }
+const teste = process.env.TESTE === "true";
+// enquanto o segredo não existir, o envio automático não faz nada (e não falha todos os dias); o teste manual avisa
+if (!conta) { console.log("Falta o segredo FIREBASE_SERVICE_ACCOUNT nas definições do repositório."); process.exit(teste ? 1 : 0); }
 initializeApp({ credential: cert(JSON.parse(conta)) });
 const db = getFirestore(), fcm = getMessaging();
-const teste = process.env.TESTE === "true";
 
 // hora de Portugal: os dois horários do workflow cobrem a hora de inverno e a de verão; envia-se uma vez por dia, a partir das 8h
 const agora = new Date();
