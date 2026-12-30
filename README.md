@@ -1,4 +1,4 @@
-# Caderno da Vinha
+# Caderno da Portelada
 
 App para registar colheitas, podas e tratamentos (herbicida, inseticida, espampa, adubação e outros) em cada talhão da Quinta da Portelada. Mostra os prazos das próximas ações, um mapa dos talhões com GPS e resumos de produção por casta, tipo de uva e talhão.
 
