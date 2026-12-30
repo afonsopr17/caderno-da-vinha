@@ -158,7 +158,7 @@ function startLocal() {
   const loc = lsGet("cv.cache"); if (loc) { S.talhoes = loc.talhoes || []; S.registos = loc.registos || []; S.config = migrarConfig(loc.config); }
   setSync(); render();
 }
-const APP_VERSAO = "cv-7"; // igual a VERSAO em sw.js
+const APP_VERSAO = "cv-8"; // igual a VERSAO em sw.js
 async function boot() {
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
   const cfg = window.FIREBASE_CONFIG;
