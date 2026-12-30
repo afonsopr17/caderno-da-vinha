@@ -1,6 +1,6 @@
 // Guarda a app no telemóvel para abrir mesmo sem rede na vinha.
 // Mude VERSAO sempre que publicar alterações aos ficheiros abaixo.
-const VERSAO = "cv-14";
+const VERSAO = "cv-15";
 const AVISOS = "cv-avisos"; // prazos guardados pela app para as notificações (não é apagado nas atualizações)
 const BASE = ["./", "index.html", "app.css", "app.js", "firebase-config.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
 

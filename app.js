@@ -455,7 +455,6 @@ function vMapa(talhoes, registos) {
   const W = X(maxX), H = Y(minY), m = Math.max(W, H) * 0.06;
   MAP.full = [-m, -m, W + 2 * m, H + 2 * m]; MAP.proj = { X, Y };
   if (!MAP.vb || MAP.key !== geo.length) { MAP.vb = MAP.full.slice(); MAP.key = geo.length; MAP.abrir = true; }
-  const fs = Math.max(W, H) / 38;
   const here = hereTalhao();
   const polys = geo.map(({ t, g }) => {
     let cls = ""; if (S.mapaCor === "prazos") { const st = acoes().map(a => estado(t, a, registos).cls); cls = st.includes("late") ? "late" : st.includes("soon") ? "soon" : ""; }
@@ -470,7 +469,7 @@ function vMapa(talhoes, registos) {
   MAP.zonas = zonas(polys);
   if (MAP.abrir) { MAP.abrir = false; if (MAP.zonas.length > 1) MAP.vb = [...MAP.zonas].sort((x, y) => y.n - x.n)[0].vb.slice(); } // abre na zona com mais talhões
   let me = "";
-  if (S.gps && !S.gps.erro && !S.gps.aguarda) { const px = X(S.gps.lng), py = Y(S.gps.lat); me = `<circle cx="${px}" cy="${py}" r="${Math.max(S.gps.acc, 2)}" fill="var(--a-gps)" fill-opacity=".18" stroke="var(--a-gps)" stroke-width="1" vector-effect="non-scaling-stroke"/><circle cx="${px}" cy="${py}" r="${fs * 0.35}" fill="var(--a-gps)" stroke="var(--surface)" stroke-width="2" vector-effect="non-scaling-stroke"/>`; }
+  if (S.gps && !S.gps.erro && !S.gps.aguarda) { const px = X(S.gps.lng), py = Y(S.gps.lat); me = `<circle cx="${px}" cy="${py}" r="${Math.max(S.gps.acc, 2)}" fill="var(--a-gps)" fill-opacity=".18" stroke="var(--a-gps)" stroke-width="1" vector-effect="non-scaling-stroke"/><circle id="gps-dot" cx="${px}" cy="${py}" r="${(MAP.vb[2] / 60).toFixed(2)}" fill="var(--a-gps)" stroke="var(--surface)" stroke-width="2" vector-effect="non-scaling-stroke"/>`; }
   const scaleM = [10, 20, 50, 100, 200, 500].find(v => v >= MAP.vb[2] / 6) || 500;
   return `<div class="mapbar"><div class="tabs" role="group" aria-label="Cor do mapa"><button data-act="mcor" data-m="tipo" aria-pressed="${S.mapaCor === "tipo"}">Tipo de uva</button><button data-act="mcor" data-m="prazos" aria-pressed="${S.mapaCor === "prazos"}">Prazos</button></div>
     <div class="legend">${S.mapaCor === "tipo" ? Object.keys(TIPOS).map(k => `<span><span class="dot" style="--c:${TIPO_C[k]}"></span>${TIPOS[k]}</span>`).join("") : `<span><span class="dot" style="--c:var(--late)"></span>Atrasado</span><span><span class="dot" style="--c:var(--warn)"></span>Em breve</span><span><span class="dot" style="--c:var(--ok)"></span>Em dia</span>`}</div></div>
@@ -514,6 +513,7 @@ function mapLabels() { // nomes sempre com o mesmo tamanho no ecrã; só aparece
   const svg = $("#map svg"); if (!svg) return;
   const r = svg.getBoundingClientRect(); if (!r.width) return;
   const [vx, vy, vw, vh] = MAP.vb, s = Math.max(vw / r.width, vh / r.height); // unidades do mapa por píxel
+  const dot = $("#gps-dot"); if (dot) dot.setAttribute("r", (7 * s).toFixed(2)); // ponto do GPS sempre com ~14 px no ecrã
   const px = 12, usados = [];
   svg.querySelectorAll("text").forEach(t => {
     t.setAttribute("font-size", (px * s).toFixed(2));
