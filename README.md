@@ -10,7 +10,7 @@ Funciona no telemóvel (pode ser instalada no ecrã inicial e abre sem rede na v
 - **Talhões:** mapa com os limites reais, botão “Localizar-me” para saber em que talhão está, e lista.
 - **Registar (+):** ação, data, um ou vários talhões, peso em kg nas colheitas e daqui a quantos dias se repete.
 - **Histórico:** todos os registos, com filtros e exportação para CSV.
-- **Resumos:** kg por semana, mês ou ano, comparados com o ano anterior, e evolução anual por casta.
+- **Resumos:** kg por semana, mês ou ano, comparados com o ano anterior, e evolução anual por casta. Num talhão com várias castas (ex.: “Touriga Franca 70%; Aragonez / Tinta Roriz / Tempranillo 30%”), o peso de cada colheita é dividido pelas percentagens; nomes separados por “/” são sinónimos da mesma casta e contam juntos (também com um talhão que diga só “Tempranillo”).
 - **Notificações dos prazos:** em Definições, um interruptor por telemóvel. Com o envio diário configurado (ver abaixo), chega todos os dias por volta das 8h uma notificação com os prazos, já com os registos de todos. Sem ele, é o próprio telemóvel que avisa, uma vez por dia, com os dados da última vez que a app abriu.
 - **Cópia dos dados:** os registos vão sozinhos para o Firebase quando são gravados; sem rede ficam no telemóvel e seguem depois. O CSV é só para Excel.
 
