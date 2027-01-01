@@ -39,6 +39,29 @@ function distM([x, y], pts) { // distância aproximada ao contorno, em metros
 }
 const byNome = (a, b) => a.nome.localeCompare(b.nome, "pt", { numeric: true });
 const castaTxt = t => t.casta || "Casta por definir";
+// "Touriga Franca 70%; Aragonez / Tinta Roriz / Tempranillo 30%" -> [{ c: "Touriga Franca", f: .7 }, { c: "Aragonez / Tinta Roriz / Tempranillo", f: .3 }]
+// Nomes com "/" são sinónimos da mesma casta (como no registo do IVV) e ficam juntos.
+function castaParts(t) {
+  const raw = String(t.casta || "").trim();
+  if (!raw) return [{ c: "Casta por definir", f: 1 }];
+  const parts = raw.split(";").map(x => x.trim()).filter(Boolean).map(x => {
+    const m = x.match(/^(.*?)\s*(\d+(?:[.,]\d+)?)\s*%$/);
+    return m ? { c: m[1].trim(), p: +m[2].replace(",", ".") } : { c: x, p: null };
+  }).filter(x => x.c);
+  if (!parts.length) return [{ c: raw, f: 1 }];
+  const known = parts.reduce((s, x) => s + (x.p || 0), 0), semP = parts.filter(x => x.p === null).length;
+  const resto = semP ? Math.max(0, 100 - known) / semP : 0; // sem % divide o que falta em partes iguais
+  parts.forEach(x => { if (x.p === null) x.p = resto; });
+  const tot = parts.reduce((s, x) => s + x.p, 0) || 1;
+  const m = new Map(); parts.forEach(x => m.set(x.c, (m.get(x.c) || 0) + x.p / tot));
+  return [...m].map(([c, f]) => ({ c, f }));
+}
+// Junta sinónimos: "Tempranillo" e "Aragonez / Tinta Roriz / Tempranillo" contam como a mesma casta.
+function castaAlias(talhoes) {
+  const m = new Map();
+  talhoes.forEach(t => castaParts(t).forEach(({ c }) => { if (c.includes("/")) c.split("/").map(x => x.trim().toLowerCase()).forEach(n => { if (n && !m.has(n)) m.set(n, c); }); }));
+  return c => m.get(c.toLowerCase()) || c;
+}
 const TIPOS = { tinto: "Tinto", branco: "Branco", rose: "Rosé" };
 const TIPO_C = { tinto: "var(--t-tinto)", branco: "var(--t-branco)", rose: "var(--t-rose)" };
 const ACAO_C = { colheita: "var(--a-colheita)", poda: "var(--a-poda)", herbicida: "var(--a-herbicida)", inseticida: "var(--a-inseticida)", espampa: "var(--a-espampa)", adubacao: "var(--a-adubacao)" };
@@ -383,7 +406,8 @@ function plotCard(t, registos) {
 
 function vTalhoes() {
   const { talhoes, registos } = D();
-  const castas = [...new Set(talhoes.map(t => t.casta).filter(Boolean))];
+  const alias = castaAlias(talhoes);
+  const castas = [...new Set(talhoes.filter(t => t.casta).flatMap(t => castaParts(t).map(x => alias(x.c))))];
   const area = talhoes.reduce((s, t) => s + (+t.area || 0), 0);
   return `<section class="view">
     ${demoBanner()}
@@ -654,8 +678,11 @@ function vResumos() {
   const tOf = r => talhaoById(r.talhaoId) || { casta: "(talhão apagado)", tipo: "", nome: "(talhão apagado)" };
   const group = (arr, key) => { const m = new Map(); for (const r of arr) { const k = key(tOf(r)); m.set(k, (m.get(k) || 0) + +r.pesoKg); } return m; };
   const byTipo = group(cur, t => t.tipo), byTipoPrev = group(prev, t => t.tipo);
-  const byCasta = [...group(cur, t => castaTxt(t))].sort((a, b) => b[1] - a[1]);
-  const castaTipo = {}; talhoes.forEach(t => castaTipo[castaTxt(t)] = t.tipo);
+  const alias = castaAlias(talhoes);
+  const partsOf = t => castaParts(t).map(x => ({ ...x, c: alias(x.c) }));
+  const porCasta = arr => { const m = new Map(); for (const r of arr) for (const { c, f } of partsOf(tOf(r))) m.set(c, (m.get(c) || 0) + +r.pesoKg * f); return m; };
+  const byCasta = [...porCasta(cur)].sort((a, b) => b[1] - a[1]);
+  const castaTipo = {}; talhoes.forEach(t => partsOf(t).forEach(({ c }) => { if (!castaTipo[c]) castaTipo[c] = t.tipo; }));
   const byTalhao = [...group(cur, t => t.nome)].sort((a, b) => b[1] - a[1]);
   const areaColhida = [...new Set(cur.map(r => r.talhaoId))].reduce((s, id) => s + (+(talhaoById(id) || {}).area || 0), 0);
   const trat = acoes().filter(a => !a.peso).map(a => ({ a, n: registos.filter(r => r.acao === a.id && inP(r, p)).length }));
@@ -663,9 +690,9 @@ function vResumos() {
   // evolução anual
   const anos = [...new Set(colh.map(r => +r.data.slice(0, 4)))].sort();
   const porAno = anos.map(y => { const o = { y, tinto: 0, branco: 0, rose: 0 }; colh.filter(r => +r.data.slice(0, 4) === y).forEach(r => { const tp = tOf(r).tipo; if (o[tp] !== undefined) o[tp] += +r.pesoKg; }); return o; });
-  const castas = [...new Set(talhoes.map(castaTxt))];
   const anosT = anos.slice(-5);
-  const castaAno = castas.map(c => ({ c, vals: anosT.map(y => colh.filter(r => +r.data.slice(0, 4) === y && castaTxt(tOf(r)) === c).reduce((s, r) => s + +r.pesoKg, 0)) }));
+  const castaAnoM = anosT.map(y => porCasta(colh.filter(r => +r.data.slice(0, 4) === y)));
+  const castaAno = [...new Set(castaAnoM.flatMap(m => [...m.keys()]))].map(c => ({ c, vals: castaAnoM.map(m => m.get(c) || 0) })).sort((a, b) => b.vals.reduce((s, v) => s + v, 0) - a.vals.reduce((s, v) => s + v, 0));
 
   return `<section class="view">
     ${demoBanner()}
@@ -678,7 +705,7 @@ function vResumos() {
       ${areaColhida ? `<div class="kpi"><div class="k">Rendimento</div><div class="v num">${nf.format(total / areaColhida)}</div><span class="d">kg por hectare colhido</span></div>` : ""}
     </div>
     ${total ? `<div class="grid2">
-      <div class="card stack"><h3>Por casta</h3>${bars(byCasta.map(([c, v]) => ({ label: esc(c), v, c: TIPO_C[castaTipo[c]] || "var(--a-outro)" })), total)}</div>
+      <div class="card stack"><h3>Por casta</h3>${talhoes.some(t => castaParts(t).length > 1) ? `<p class="note" style="margin:0">Nos talhões com várias castas, o peso é dividido pelas percentagens de cada casta.</p>` : ""}${bars(byCasta.map(([c, v]) => ({ label: esc(c), v, c: TIPO_C[castaTipo[c]] || "var(--a-outro)" })), total)}</div>
       <div class="card stack"><h3>Por talhão</h3>${bars(byTalhao.map(([n, v]) => ({ label: esc(n), v, c: "var(--leaf)" })), total)}</div>
     </div>` : `<div class="card empty">Sem colheitas registadas neste período.</div>`}
     <div class="card stack"><h3>Tratamentos neste período</h3><div class="row">${trat.map(({ a, n }) => `<span class="chip"><span class="dot" style="--c:${acaoCor(a)}"></span>${esc(a.nome)}: <span class="num">${n}</span></span>`).join("")}</div></div>
