@@ -99,6 +99,8 @@ const S = {
   talhoes: [], registos: [], config: DEFAULT_CONFIG,
   view: "hoje",
   hist: { acao: "", talhao: "" },
+  sel: null,            // Set de ids de registos selecionados no histórico (null = fora do modo de seleção)
+  selApagar: false,     // true depois do primeiro toque em "Eliminar" (pede confirmação)
   res: { modo: "ano", ancora: todayISO() },
   readOnly: false,
   talhoesModo: lsGet("cv.tmodo") || "mapa",
@@ -196,7 +198,7 @@ function startLocal() {
   const loc = lsGet("cv.cache"); if (loc) { S.talhoes = loc.talhoes || []; S.registos = loc.registos || []; S.config = migrarConfig(loc.config); }
   setSync(); render();
 }
-const APP_VERSAO = "cv-14"; // igual a VERSAO em sw.js
+const APP_VERSAO = "cv-17"; // igual a VERSAO em sw.js
 async function boot() {
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").then(() => { if (notifLigado()) pedirVerificacao(false); }).catch(() => {});
   const cfg = window.FIREBASE_CONFIG;
@@ -353,6 +355,7 @@ function alertas() {
 const VIEWS = { hoje: vHoje, talhoes: vTalhoes, historico: vHistorico, resumos: vResumos };
 function go(v) {
   if (v === "registar") { openRegisto(); return; }
+  if (v !== S.view) sairSel();
   S.view = v; lsSet("cv.view", v); render(); window.scrollTo({ top: 0 });
 }
 function render() {
@@ -424,7 +427,8 @@ function vTalhoes() {
 function regLine(r, showTalhao = true) {
   const a = acaoById(r.acao), t = talhaoById(r.talhaoId);
   const sub = [showTalhao && t ? t.nome : null, r.produto, r.notas, r.autorNome].filter(Boolean).map(esc).join(" · ");
-  return `<button class="item" data-act="editar-registo" data-r="${r.id}"><span class="dot" style="--c:${acaoCor(a)};width:12px;height:12px"></span>
+  const sel = S.sel && S.sel.has(r.id);
+  return `<button class="item" data-act="editar-registo" data-r="${r.id}"${S.sel ? ` aria-pressed="${!!sel}"` : ""}>${S.sel ? `<span class="chk" aria-hidden="true">${sel ? "✓" : ""}</span>` : `<span class="dot" style="--c:${acaoCor(a)};width:12px;height:12px"></span>`}
     <span class="t"><b>${esc(a.nome)}</b><span>${esc(fmtDate(r.data))}${sub ? " · " + sub : ""}</span></span>
     <span class="r num">${r.pesoKg ? kg(r.pesoKg) : ""}</span></button>`;
 }
@@ -433,6 +437,7 @@ function vHistorico() {
   const f = S.hist;
   const list = registos.filter(r => (!f.acao || r.acao === f.acao) && (!f.talhao || r.talhaoId === f.talhao))
     .sort((a, b) => b.data.localeCompare(a.data) || (b.criado || 0) - (a.criado || 0));
+  if (S.sel) for (const id of [...S.sel]) if (!list.some(r => r.id === id)) S.sel.delete(id); // tira os que sumiram ou ficaram fora do filtro
   let html = "", cur = "";
   for (const r of list.slice(0, 400)) {
     const m = r.data.slice(0, 7);
@@ -447,8 +452,42 @@ function vHistorico() {
       <select id="f-acao" aria-label="Filtrar por ação"><option value="">Todas as ações</option>${acoes().map(a => `<option value="${a.id}" ${f.acao === a.id ? "selected" : ""}>${esc(a.nome)}</option>`).join("")}</select>
       <select id="f-talhao" aria-label="Filtrar por talhão"><option value="">Todos os talhões</option>${talhoes.map(t => `<option value="${t.id}" ${f.talhao === t.id ? "selected" : ""}>${esc(t.nome)}</option>`).join("")}</select>
     </div>
-    ${list.length ? `<div class="list">${html}</div>` : `<div class="card empty">Sem registos${f.acao || f.talhao ? " com estes filtros" : ". Use o botão + para registar a primeira ação"}.</div>`}
+    ${list.length ? `<div class="list${S.sel ? " selecting" : ""}" id="hist-list">${html}</div>` : `<div class="card empty">Sem registos${f.acao || f.talhao ? " com estes filtros" : ". Use o botão + para registar a primeira ação"}.</div>`}
+    ${S.sel ? selBar() : list.length && canWrite() && !isDemo() ? `<p class="note" style="margin:0">Mantenha um registo pressionado para selecionar vários.</p>` : ""}
   </section>`;
+}
+function selBar() {
+  const n = S.sel.size;
+  return `<div class="selbar" role="toolbar" aria-label="Registos selecionados">
+    <button class="iconbtn" data-act="sel-sair" aria-label="Cancelar seleção">✕</button>
+    <b class="num">${n} selecionado${n === 1 ? "" : "s"}</b>
+    <button class="btn small ghost" data-act="sel-todos">Todos</button>
+    <button class="btn small danger" data-act="sel-apagar" ${n ? "" : "disabled"}>${S.selApagar ? `Eliminar ${n}?` : "Eliminar"}</button>
+  </div>`;
+}
+function sairSel() { S.sel = null; S.selApagar = false; }
+function podeApagar(r) { return canAdmin() || r.autor === S.user?.email?.toLowerCase(); }
+function histVisiveis() {
+  const f = S.hist;
+  return D().registos.filter(r => (!f.acao || r.acao === f.acao) && (!f.talhao || r.talhaoId === f.talhao))
+    .sort((a, b) => b.data.localeCompare(a.data) || (b.criado || 0) - (a.criado || 0)).slice(0, 400);
+}
+function selToggle(id) {
+  const r = S.registos.find(x => x.id === id); if (!r) return;
+  if (!S.sel.has(id) && !podeApagar(r)) { toast("Só pode selecionar os registos que fez."); return; }
+  S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id);
+  S.selApagar = false;
+  if (!S.sel.size) sairSel();
+  render();
+}
+function selEntrar(id) {
+  if (!canWrite()) { toast(SO_VER); return; }
+  if (blockDemo()) return;
+  const r = S.registos.find(x => x.id === id); if (!r) return;
+  if (!podeApagar(r)) { toast("Só pode selecionar os registos que fez."); return; }
+  S.sel = new Set([id]); S.selApagar = false;
+  if (navigator.vibrate) navigator.vibrate(30);
+  render();
 }
 
 /* ---------- mapa ---------- */
@@ -1102,6 +1141,22 @@ document.addEventListener("click", e => {
   else if (act === "ver-talhao") openVerTalhao(b.dataset.t);
   else if (act === "editar-talhao") openTalhao(S.talhoes.find(t => t.id === b.dataset.t));
   else if (act === "feito") openRegisto({ talhao: b.dataset.t, acao: b.dataset.a });
+  else if (act === "editar-registo" && S.sel) selToggle(b.dataset.r);
+  else if (act === "sel-sair") { sairSel(); render(); }
+  else if (act === "sel-todos") {
+    const ids = histVisiveis().filter(podeApagar).map(r => r.id);
+    S.sel = ids.every(id => S.sel.has(id)) ? new Set() : new Set(ids); S.selApagar = false;
+    if (!S.sel.size) sairSel();
+    render();
+  }
+  else if (act === "sel-apagar") {
+    if (!S.sel || !S.sel.size) return;
+    if (!S.selApagar) { S.selApagar = true; render(); return; }
+    const ids = [...S.sel].filter(id => { const r = S.registos.find(x => x.id === id); return r && podeApagar(r); });
+    sairSel();
+    ids.forEach(id => write("delete", "registos", id));
+    render(); toast(ids.length === 1 ? "1 registo eliminado" : `${ids.length} registos eliminados`);
+  }
   else if (act === "editar-registo") {
     if (!canWrite()) { toast(SO_VER); return; }
     if (isDemo()) return blockDemo(); const r = S.registos.find(x => x.id === b.dataset.r); if (!r) return;
@@ -1121,14 +1176,39 @@ document.addEventListener("click", e => {
   else if (act === "calendario") exportICS();
 });
 document.addEventListener("change", e => {
-  if (e.target.id === "f-acao") { S.hist.acao = e.target.value; render(); }
-  if (e.target.id === "f-talhao") { S.hist.talhao = e.target.value; render(); }
+  if (e.target.id === "f-acao") { S.hist.acao = e.target.value; S.selApagar = false; render(); }
+  if (e.target.id === "f-talhao") { S.hist.talhao = e.target.value; S.selApagar = false; render(); }
   if (e.target.id === "imp-file" && e.target.files[0]) { const f = e.target.files[0]; f.text().then(txt => { closeSheet(); openImport(txt, f.name); }); }
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && $("#layer").innerHTML) closeSheet();
+  else if (e.key === "Escape" && S.sel) { sairSel(); render(); }
   if (e.key === "Enter" && (e.target.id === "a-pass" || e.target.id === "a-email")) authAction("entrar");
 });
+// histórico: pressão longa num registo entra no modo de seleção
+(() => {
+  let t = null, x0 = 0, y0 = 0, fired = false;
+  const cancel = () => { clearTimeout(t); t = null; };
+  document.addEventListener("pointerdown", e => {
+    fired = false;
+    const it = e.target.closest && e.target.closest("#hist-list [data-act='editar-registo']");
+    if (!it || S.sel || (e.pointerType === "mouse" && e.button !== 0)) return;
+    x0 = e.clientX; y0 = e.clientY;
+    t = setTimeout(() => { t = null; fired = true; selEntrar(it.dataset.r); }, 500);
+  });
+  document.addEventListener("pointermove", e => { if (t && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) cancel(); });
+  document.addEventListener("pointerup", cancel); document.addEventListener("pointercancel", cancel);
+  document.addEventListener("scroll", cancel, { passive: true });
+  // o clique que vem a seguir à pressão longa não deve abrir o registo
+  document.addEventListener("click", e => { if (fired) { fired = false; if (e.target.closest && e.target.closest("#hist-list")) { e.stopPropagation(); e.preventDefault(); } } }, true);
+  // no telemóvel a pressão longa abre o menu do sistema; no computador o botão direito também entra na seleção
+  document.addEventListener("contextmenu", e => {
+    const it = e.target.closest && e.target.closest("#hist-list [data-act='editar-registo']"); if (!it) return;
+    e.preventDefault();
+    if (fired || S.sel) return;
+    cancel(); fired = e.pointerType !== "mouse"; selEntrar(it.dataset.r);
+  });
+})();
 // dica do gráfico anual
 document.addEventListener("pointermove", e => {
   const wrap = $("#yc"); if (!wrap) return; const tip = $(".tip", wrap);
