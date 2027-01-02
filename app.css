@@ -159,6 +159,7 @@ section.view { display: grid; gap: 18px; }
 .selbar { position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + 12px + env(safe-area-inset-bottom, 0px)); width: min(596px, calc(100% - 24px)); display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
 .selbar b { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .selbar .btn { white-space: nowrap; }
+@media (max-width: 480px) { .selbar .sel-l { display: none; } .selbar .sel-n { font-size: 1.15rem; padding-left: 4px; } }
 .selbar .iconbtn { width: 36px; height: 36px; }
 body:has(.selbar) main { padding-bottom: calc(var(--nav-h) + 90px); }
 body:has(.selbar) .toast { bottom: calc(var(--nav-h) + 80px + env(safe-area-inset-bottom, 0px)); }

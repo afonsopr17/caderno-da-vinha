@@ -460,10 +460,51 @@ function selBar() {
   const n = S.sel.size;
   return `<div class="selbar" role="toolbar" aria-label="Registos selecionados">
     <button class="iconbtn" data-act="sel-sair" aria-label="Cancelar seleção">✕</button>
-    <b class="num">${n} selecionado${n === 1 ? "" : "s"}</b>
+    <b class="num" aria-label="${n} selecionado${n === 1 ? "" : "s"}"><span class="sel-n">${n}</span><span class="sel-l"> selecionado${n === 1 ? "" : "s"}</span></b>
     <button class="btn small ghost" data-act="sel-todos">Todos</button>
+    <button class="btn small" data-act="sel-mais" ${n ? "" : "disabled"}>Mais</button>
     <button class="btn small danger" data-act="sel-apagar" ${n ? "" : "disabled"}>${S.selApagar ? `Eliminar ${n}?` : "Eliminar"}</button>
   </div>`;
+}
+function openSelMais() {
+  const regs = [...S.sel].map(id => S.registos.find(x => x.id === id)).filter(Boolean);
+  if (!regs.length) return;
+  const n = regs.length, de = n === 1 ? "o registo" : `os ${n} registos`;
+  const comPeso = regs.every(r => acaoById(r.acao).peso);
+  sheet(`<div class="row" style="justify-content:space-between"><h2>${n === 1 ? "1 registo selecionado" : `${n} registos selecionados`}</h2><button class="iconbtn" data-act="fechar" aria-label="Fechar">✕</button></div>
+    <button class="btn" data-act="sel-csv" style="justify-self:start">Exportar só estes para CSV</button>
+    <h3 style="margin:6px 0 0">Alterar ${esc(de)}</h3>
+    <p class="note" style="margin:0">Só muda o que preencher. O que ficar vazio fica como está em cada registo.</p>
+    <div class="field"><label for="m-data">Nova data</label><input type="date" id="m-data" max="${addDays(todayISO(), 1)}"></div>
+    ${comPeso ? "" : `<div class="field"><label for="m-prod">Produto e dose</label><input type="text" id="m-prod" placeholder="substitui o produto de todos"></div>`}
+    <div class="field"><label for="m-nota">Acrescentar nota</label><textarea id="m-nota" placeholder="junta-se às notas que já existam"></textarea></div>
+    <div class="field"><label for="m-prox">Repetir daqui a quantos dias?</label><input type="number" id="m-prox" inputmode="numeric" min="1" placeholder="ex.: 14"><span class="hint">Conta a partir da data de cada registo.</span></div>
+    <p class="err" id="m-err" hidden></p>
+    <div class="formbar"><button class="btn primary" data-act="sel-guardar">Guardar alterações</button></div>`, sh => {
+    sh.addEventListener("click", e => {
+      const b = e.target.closest("[data-act]"); if (!b) return;
+      if (b.dataset.act === "sel-csv") { e.stopPropagation(); exportCSV(regs); return; }
+      if (b.dataset.act !== "sel-guardar") return;
+      e.stopPropagation();
+      const err = m => { const el = $("#m-err", sh); el.textContent = m; el.hidden = false; };
+      const data = $("#m-data", sh).value, prod = $("#m-prod", sh)?.value.trim() || "", nota = $("#m-nota", sh).value.trim(), proxTxt = $("#m-prox", sh).value.trim();
+      const prox = proxTxt === "" ? null : Math.round(+proxTxt);
+      if (data && data > addDays(todayISO(), 1)) return err("A data não pode ser no futuro.");
+      if (prox !== null && !(prox >= 1)) return err("Indique um número de dias a partir de 1.");
+      if (!data && !prod && !nota && prox === null) return err("Preencha pelo menos um campo para alterar.");
+      for (const r of regs) {
+        if (!S.registos.some(x => x.id === r.id) || !podeApagar(r)) continue;
+        const doc = { ...r };
+        if (data) doc.data = data;
+        if (prod && !acaoById(r.acao).peso) doc.produto = prod;
+        if (nota) doc.notas = r.notas ? `${r.notas} · ${nota}` : nota;
+        if (prox !== null) doc.proxDias = prox;
+        write("set", "registos", r.id, doc);
+      }
+      closeSheet(); sairSel(); render();
+      toast(n === 1 ? "Registo atualizado" : `${n} registos atualizados`);
+    });
+  });
 }
 function sairSel() { S.sel = null; S.selApagar = false; }
 function podeApagar(r) { return canAdmin() || r.autor === S.user?.email?.toLowerCase(); }
@@ -1103,11 +1144,11 @@ function saveFile(filename, data, label) {
   const a = document.createElement("a"); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000); toast(`${label} descarregado`);
 }
-function exportCSV() {
-  const { registos } = D(); const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+function exportCSV(lista) {
+  const registos = lista || D().registos; const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const rows = [["Data", "Ação", "Talhão", "Casta", "Tipo", "Peso (kg)", "Produto", "Repetir (dias)", "Notas"]];
   [...registos].sort((a, b) => a.data.localeCompare(b.data)).forEach(r => { const t = talhaoById(r.talhaoId) || {}; rows.push([r.data, acaoById(r.acao).nome, t.nome, t.casta, TIPOS[t.tipo] || "", r.pesoKg ?? "", r.produto ?? "", r.proxDias ?? "", r.notas ?? ""]); });
-  saveFile(`registos-portelada-${todayISO()}.csv`, "﻿" + rows.map(r => r.map(q).join(";")).join("\r\n"), "CSV");
+  saveFile(`registos-portelada-${todayISO()}${lista ? "-selecao" : ""}.csv`, "﻿" + rows.map(r => r.map(q).join(";")).join("\r\n"), "CSV");
 }
 function exportICS() {
   const { talhoes, registos } = D(); const ev = [];
@@ -1149,6 +1190,7 @@ document.addEventListener("click", e => {
     if (!S.sel.size) sairSel();
     render();
   }
+  else if (act === "sel-mais") { if (S.sel && S.sel.size) openSelMais(); }
   else if (act === "sel-apagar") {
     if (!S.sel || !S.sel.size) return;
     if (!S.selApagar) { S.selApagar = true; render(); return; }
