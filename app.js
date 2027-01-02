@@ -480,10 +480,18 @@ function openSelMais() {
     <div class="field"><label for="m-nota">Acrescentar nota</label><textarea id="m-nota" placeholder="junta-se às notas que já existam"></textarea></div>
     <div class="field"><label for="m-prox">Repetir daqui a quantos dias?</label><input type="number" id="m-prox" inputmode="numeric" min="1" placeholder="ex.: 14"><span class="hint">Conta a partir da data de cada registo.</span></div>
     <p class="err" id="m-err" hidden></p>
-    <div class="formbar"><button class="btn primary" data-act="sel-guardar">Guardar alterações</button></div>`, sh => {
+    <div class="formbar">${canAdmin() ? `<button class="btn ghost" data-act="sel-dispensar" title="Não repetir estas ações">Dispensar avisos</button>` : ""}<button class="btn primary" data-act="sel-guardar">Guardar alterações</button></div>`, sh => {
     sh.addEventListener("click", e => {
       const b = e.target.closest("[data-act]"); if (!b) return;
       if (b.dataset.act === "sel-csv") { e.stopPropagation(); exportCSV(regs); return; }
+      if (b.dataset.act === "sel-dispensar") {
+        e.stopPropagation();
+        if (!canAdmin()) { toast("Peça ao responsável para dispensar estes avisos."); return; }
+        for (const r of regs) if (S.registos.some(x => x.id === r.id)) write("set", "registos", r.id, { ...r, proxDias: 0 });
+        closeSheet(); sairSel(); render();
+        toast(n === 1 ? "Aviso dispensado até ao próximo registo" : `Avisos de ${n} registos dispensados até ao próximo registo`);
+        return;
+      }
       if (b.dataset.act !== "sel-guardar") return;
       e.stopPropagation();
       const err = m => { const el = $("#m-err", sh); el.textContent = m; el.hidden = false; };
